@@ -1,7 +1,9 @@
 import { renderNav } from "../../components/nav.js";
 import { renderFooter } from "../../components/footer.js";
+import { initializeGoogleAds } from "./ads.js";
 
 const root = document.querySelector("[data-page]");
+initializeGoogleAds();
 const savedTheme = localStorage.getItem("siteTheme");
 const prefersDark =
   window.matchMedia &&
