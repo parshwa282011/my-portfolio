@@ -1273,6 +1273,7 @@ export function startApp(root) {
           glNote.textContent = notes.join(" · ");
         },
       });
+      graph3.canvas.hidden = doc.mode === "2d";
       graph3.setSettings(settings3());
       return graph3;
     });
@@ -1288,7 +1289,13 @@ export function startApp(root) {
     const three = doc.mode !== "2d";
     root.dataset.mode = doc.mode;
     for (const b of root.querySelectorAll("[data-act=mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === doc.mode));
+    if (!three && spinning) {
+      spinning = false;
+      graph3?.setAutoRotate(false);
+      root.querySelector('[data-act="spin"]')?.classList.remove("on");
+    }
     canvasEl.hidden = three;
+    if (graph3) graph3.canvas.hidden = !three;
     if (!three) {
       glNote.hidden = true;
       graph.resize();
