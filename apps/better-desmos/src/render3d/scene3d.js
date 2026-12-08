@@ -20,7 +20,7 @@ import { niceStep } from "../render2d/viewport.js";
 
 const css = (el, name, fallback) => getComputedStyle(el).getPropertyValue(name).trim() || fallback;
 
-const KINDS_3D = new Set(["surface", "implicit3", "psurface", "curve3", "point3", "points3", "field", "implicit4", "curve4", "point4", "points4", "psurface4"]);
+const KINDS_3D = new Set(["surface", "implicit3", "psurface", "curve3", "point3", "points3", "field", "implicit4", "curve4", "point4", "points4", "psurface4", "cgraph4"]);
 
 const fmt = (v) => {
   if (Math.abs(v) < 1e-9) return "0";
@@ -295,7 +295,7 @@ export class Graph3D {
       ? { M: rotation4(v4.rot), w0, ident: isIdentity4(v4.rot), perspective: v4.proj === "persp", wRange: box.w }
       : null;
     if (four) {
-      notes.push(`w = ${fmt(w0)}`);
+      notes.push(this.settings.wDefined ? "w set by a row" : `w = ${fmt(w0)}`);
       if (!ctx4.ident) notes.push(`rotated  xw ${fmt(v4.rot[0])}°  yw ${fmt(v4.rot[1])}°  zw ${fmt(v4.rot[2])}°`);
     }
     const seen = new Set();
@@ -459,50 +459,67 @@ export class Graph3D {
       }
       return new THREE.BufferAttribute(out, 3);
     };
-    const fromGrid = (s) => {
+    // per-vertex colour from a function of the vertex position (domain colouring)
+    const colorFrom = (positions, at) => {
+      const out = new Float32Array(positions.length);
+      for (let i = 0; i < positions.length; i += 3) {
+        const c = at(positions[i], positions[i + 1], positions[i + 2]);
+        out[i] = c[0];
+        out[i + 1] = c[1];
+        out[i + 2] = c[2];
+      }
+      return new THREE.BufferAttribute(out, 3);
+    };
+    const fromGrid = (s, at = null) => {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(s.positions, 3));
-      if (s.colorCoord) geo.setAttribute("color", rgb(s.colorCoord));
+      if (at) geo.setAttribute("color", colorFrom(s.positions, at));
+      else if (s.colorCoord) geo.setAttribute("color", rgb(s.colorCoord));
       geo.setIndex(new THREE.BufferAttribute(s.indices, 1));
       geo.computeVertexNormals();
-      return { geo, lineIndices: s.lineIndices, colored: !!s.colorCoord };
+      return { geo, lineIndices: s.lineIndices, colored: !!(s.colorCoord || at) };
+    };
+    const implicitMesh = (m, at) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(m.positions, 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(m.normals, 3));
+      if (at) geo.setAttribute("color", colorFrom(m.positions, at));
+      const mesh = new THREE.Mesh(geo, surfMat(!!at));
+      group.add(mesh);
+      pick.push(mesh);
     };
 
     switch (result.kind) {
       case "surface":
-        addGrid(fromGrid(heightfield(result.fn, result.axis, box, 140)));
+        addGrid(fromGrid(heightfield(result.fn, result.axis, box, 140), result.colorAt && result.axis === "z" ? (x, y) => result.colorAt(x, y) : null));
         break;
       case "psurface":
         addGrid(fromGrid(parametricSurface(result.fx, result.fy, result.fz, result.urange, result.vrange, box, 120)));
         break;
-      case "implicit3": {
-        const m = marchingTets(result.fn, box, 56);
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute("position", new THREE.BufferAttribute(m.positions, 3));
-        geo.setAttribute("normal", new THREE.BufferAttribute(m.normals, 3));
-        const mesh = new THREE.Mesh(geo, surfMat());
-        group.add(mesh);
-        pick.push(mesh);
+      case "implicit3":
+        implicitMesh(marchingTets(result.fn, box, result.colorAt ? 64 : 56), result.colorAt);
         break;
-      }
       case "implicit4": {
         if (ctx4.ident && result.surface) {
           // z = f(x,y,w) and friends: a heightfield at the current w beats marching cubes
           addGrid(fromGrid(heightfield(result.surface.fn, result.surface.axis, box, 140)));
         } else {
-          const m = marchingTets(sliceFunction(result.fn4, ctx4.M, ctx4.w0), box, 56);
-          const geo = new THREE.BufferGeometry();
-          geo.setAttribute("position", new THREE.BufferAttribute(m.positions, 3));
-          geo.setAttribute("normal", new THREE.BufferAttribute(m.normals, 3));
-          const mesh = new THREE.Mesh(geo, surfMat());
-          group.add(mesh);
-          pick.push(mesh);
+          const at = result.color4 ? sliceFunction(result.color4, ctx4.M, ctx4.w0) : null;
+          implicitMesh(marchingTets(sliceFunction(result.fn4, ctx4.M, ctx4.w0), box, at ? 64 : 56), at);
         }
         break;
       }
       case "psurface4": {
         const project = projector(ctx4.M, ctx4.wRange, ctx4.perspective);
         addGrid(fromGrid(parametricSurface4(result.f4, result.urange, result.vrange, box, 120, project)));
+        break;
+      }
+      case "cgraph4": {
+        // the graph of w = f(z): z ranges over the x-y square of the box
+        const project = projector(ctx4.M, ctx4.wRange, ctx4.perspective);
+        const ur = [result.urange[0] ?? box.x[0], result.urange[1] ?? box.x[1]];
+        const vr = [result.vrange[0] ?? box.y[0], result.vrange[1] ?? box.y[1]];
+        addGrid(fromGrid(parametricSurface4(result.f4, ur, vr, box, 140, project, S * 0.6))); // no sheets across poles
         break;
       }
       case "curve4": {

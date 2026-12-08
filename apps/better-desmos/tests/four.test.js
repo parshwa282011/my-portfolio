@@ -35,8 +35,12 @@ describe("4D classification", () => {
     expect(res.fn4(1, 2, 2, 0)).toBe(0);
     expect(res.surface).toBeUndefined();
   });
-  it("w = f(x,y,z) is a hypersurface, z = f(x,y,w) also has a heightfield form", () => {
-    expect(run("w=x^2+y^2-z^2").res.kind).toBe("implicit4");
+  it("w = f(x,y,z) sets w (or is a hypersurface when asked), z = f(x,y,w) also has a heightfield form", () => {
+    const def = run("w=x^2+y^2-z^2");
+    expect(def.res.kind).toBe("definition");
+    expect(def.res.slice).toBe(true);
+    const rows = [{ id: "g", latex: "w=x^2+y^2-z^2", asGraph: true }];
+    expect(analyze(rows, { mode: "4d", P: { w: 0 } }).results.get("g").kind).toBe("implicit4");
     const { res } = run("z=\\sin\\left(x+w\\right)", { w: 1 });
     expect(res.kind).toBe("implicit4");
     expect(res.surface.axis).toBe("z");

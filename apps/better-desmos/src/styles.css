@@ -1004,3 +1004,141 @@ dialog.settings {
     width: calc(100% - 24px);
   }
 }
+
+/* ------------------------------------------------------------ number systems */
+.num-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.num-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.seg.small button {
+  padding: 4px 10px;
+  font-size: 0.95rem;
+}
+
+.fn-btn {
+  margin-left: auto;
+}
+
+.num-note {
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.num-note[hidden] {
+  display: none;
+}
+
+.four-bar.w-set [data-fb="w"],
+.four-bar.w-set [data-fb="wnum"],
+.four-bar.w-set [data-fb="wplay"] {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------ function reference */
+dialog.fn-dialog {
+  width: min(760px, 94vw);
+  padding: 0;
+}
+
+.fn-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  background: var(--panel-solid);
+  border-bottom: 1px solid var(--line);
+  z-index: 1;
+}
+
+.fn-head h2 {
+  margin: 0 !important;
+  font-size: 1.1rem;
+}
+
+.fn-search {
+  flex: 1;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--text-1);
+  font: inherit;
+}
+
+.fn-body {
+  padding: 4px 18px 18px;
+}
+
+.fn-body h3 {
+  margin: 16px 0 6px;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+
+.fn-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 4px;
+}
+
+.fn-item,
+.fn-ex {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  text-align: left;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  cursor: pointer;
+}
+
+.fn-item:hover,
+.fn-ex:hover,
+.fn-item:focus-visible,
+.fn-ex:focus-visible {
+  border-color: var(--line);
+  background: var(--field);
+}
+
+.fn-sig {
+  flex: none;
+  min-width: 120px;
+}
+
+.fn-doc {
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+
+.fn-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fn-ex {
+  border-color: var(--line);
+}

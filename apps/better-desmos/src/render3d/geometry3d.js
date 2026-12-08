@@ -91,7 +91,7 @@ function gridSurface(N, point, maxJump) {
 
 // (u, v) -> 4D point, rotated and projected to 3D; the 4th coordinate of each vertex
 // (position along w') is returned as colorCoord.
-export function parametricSurface4(f4, [u0, u1], [v0, v1], box, N, project) {
+export function parametricSurface4(f4, [u0, u1], [v0, v1], box, N, project, maxJump = Infinity) {
   const big = reach(box);
   return gridSurface(
     N,
@@ -102,7 +102,7 @@ export function parametricSurface4(f4, [u0, u1], [v0, v1], box, N, project) {
       if (!q || Math.max(...q.pos.map(Math.abs)) > big) return null;
       return [q.pos[0], q.pos[1], q.pos[2], q.t];
     },
-    Infinity
+    maxJump
   );
 }
 
@@ -186,15 +186,21 @@ export function marchingTets(fn, box, N) {
     tris++;
   };
 
+  let pole = false;
   const edge = (a, b) => {
     const va = cv[a];
     const vb = cv[b];
     const t = va / (va - vb);
-    return [
+    const P = [
       cp[3 * a] + (cp[3 * b] - cp[3 * a]) * t,
       cp[3 * a + 1] + (cp[3 * b + 1] - cp[3 * a + 1]) * t,
       cp[3 * a + 2] + (cp[3 * b + 2] - cp[3 * a + 2]) * t,
     ];
+    // a sign flip across a pole (1/z at z = 0) is not a surface: there |F| grows
+    // toward the crossing instead of vanishing
+    const fm = fn(P[0], P[1], P[2]);
+    if (!(Math.abs(fm) <= Math.max(Math.abs(va), Math.abs(vb)))) pole = true;
+    return P;
   };
 
   for (let k = 0; k < nz && tris < MAX_TRIS; k++) {
@@ -226,19 +232,22 @@ export function marchingTets(fn, box, N) {
           const out = [];
           for (const c of t) (cv[c] < 0 ? ins : out).push(c);
           if (!ins.length || !out.length) continue;
-          if (ins.length === 1) {
-            const o = ins[0];
-            emit(edge(o, out[0]), edge(o, out[1]), edge(o, out[2]));
-          } else if (out.length === 1) {
-            const o = out[0];
-            emit(edge(o, ins[0]), edge(o, ins[1]), edge(o, ins[2]));
+          pole = false;
+          if (ins.length === 1 || out.length === 1) {
+            const [o, rest] = ins.length === 1 ? [ins[0], out] : [out[0], ins];
+            const A = edge(o, rest[0]);
+            const B = edge(o, rest[1]);
+            const C = edge(o, rest[2]);
+            if (!pole) emit(A, B, C);
           } else {
             const p0 = edge(ins[0], out[0]);
             const p1 = edge(ins[0], out[1]);
             const p2 = edge(ins[1], out[1]);
             const p3 = edge(ins[1], out[0]);
-            emit(p0, p1, p2);
-            emit(p0, p2, p3);
+            if (!pole) {
+              emit(p0, p1, p2);
+              emit(p0, p2, p3);
+            }
           }
         }
       }

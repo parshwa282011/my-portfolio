@@ -2,9 +2,10 @@
 import { CONSTANTS, isArr, isNum, isSym } from "./ast.js";
 import { diff } from "./diff.js";
 import * as RT from "./runtime.js";
+import { FUNCS, REAL_FUNCS } from "./functions.js";
 
-const id = (name) => `v_${name.replace(/[^A-Za-z0-9_]/g, (c) => `$${c.charCodeAt(0)}`)}`;
-const num = (n) => (Number.isNaN(n) ? "NaN" : n === Infinity ? "Infinity" : n === -Infinity ? "-Infinity" : n < 0 ? `(${n})` : String(n));
+export const id = (name) => `v_${name.replace(/[^A-Za-z0-9_]/g, (c) => `$${c.charCodeAt(0)}`)}`;
+export const num = (n) => (Number.isNaN(n) ? "NaN" : n === Infinity ? "Infinity" : n === -Infinity ? "-Infinity" : n < 0 ? `(${n})` : String(n));
 
 const SIMPLE = {
   Sin: "Math.sin", Cos: "Math.cos", Tan: "Math.tan",
@@ -37,7 +38,7 @@ function gen(a, scope, used) {
   const [h, ...r] = a;
   const g = (x, s = scope) => gen(x, s, used);
 
-  if (SIMPLE[h]) {
+  if (SIMPLE[h] && (r.length === 1 || !FUNCS[h])) {
     if (r.length !== 1) throw new CompileError(`${h} takes one argument`);
     return `${SIMPLE[h]}(${g(r[0])})`;
   }
@@ -93,9 +94,24 @@ function gen(a, scope, used) {
         return `RT.nderiv((${id(v)}) => ${g(body, new Set([...scope, v]))}, ${g(v)})`;
       }
     }
+    case "Complex":
+      if (r[1] !== 0) throw new CompileError(COMPLEX_HINT);
+      return num(r[0]);
     default:
+      if (FUNCS[h]) return `F.${h}(${checkArity(h, r.length)}${r.map((x) => g(x)).join(", ")})`;
       throw new CompileError(`Unknown function ${h}`);
   }
+}
+
+export const COMPLEX_HINT = "This uses i: choose ℂ (or another number system) in the Numbers menu at the top";
+
+export function checkArity(h, n) {
+  const [lo, hi] = FUNCS[h].n;
+  if (n < lo || n > hi) {
+    const want = lo === hi ? `${lo}` : `${lo} or ${hi}`;
+    throw new CompileError(`${h} takes ${want} argument${hi === 1 ? "" : "s"}`);
+  }
+  return "";
 }
 
 // Returns { fn, used } where fn(...args) -> number, reading parameters from P.
@@ -105,7 +121,7 @@ export function compileAst(ast, argNames, P) {
   const body = gen(ast, scope, used);
   const src = `"use strict"; return function (${argNames.map(id).join(", ")}) { return ${body}; };`;
   // eslint-disable-next-line no-new-func
-  const fn = new Function("P", "RT", src)(P, RT);
+  const fn = new Function("P", "RT", "F", src)(P, RT, REAL_FUNCS);
   return { fn, used };
 }
 

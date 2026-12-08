@@ -5,10 +5,12 @@
 // P is a shared, mutable object of slider values. Compiled functions read from
 // it, so moving a slider never needs a recompile.
 
-import { CALCULUS, CONSTANTS, BUILTIN_FUNCS, freeSymbols, hasHead, isArr, isSym } from "./ast.js";
+import { CALCULUS, CONSTANTS, BUILTIN_FUNCS, freeSymbols, hasHead, isArr, isSym, substitute } from "./ast.js";
 import { parseLatex } from "./parse.js";
 import { inline } from "./inline.js";
 import { compileAst, CompileError } from "./codegen.js";
+import { compileAstH } from "./codegenH.js";
+import { algebra, phaseColor, formatHyper } from "./hyper.js";
 import { expandDerivs, expandNabla, hasNabla } from "./vector.js";
 import { simplify } from "./simplify.js";
 
@@ -28,58 +30,95 @@ function functionDef(ast) {
   return { name: lhs[0], params, body: ast[2] };
 }
 
-function variableDef(ast, reserved) {
+export const COORDS = { "2d": ["x", "y"], "3d": ["x", "y", "z"], "4d": ["x", "y", "z", "w"] };
+const X_IY = ["Add", "x", ["Multiply", ["Complex", 0, 1], "y"]];
+const onlyZ = (fs) => fs.has("z") && !fs.has("x") && !fs.has("y") && !fs.has("w");
+
+// `name = expression`. The expression may use the coordinates: then the name is a
+// shorthand that other rows can use (a = x² + y², then z = sin(a)). In 4D,
+// w = f(x, y, z) sets the 4th coordinate, so every row is sliced along that
+// hypersurface instead of at a constant w (unless the row is set to draw itself).
+function variableDef(ast, reserved, { mode, row, H }) {
   if (!isArr(ast) || ast[0] !== "Equal") return null;
   const [, lhs, rhs] = ast;
-  if (!isSym(lhs) || reserved.has(lhs) || lhs in CONSTANTS) return null;
+  if (!isSym(lhs) || lhs in CONSTANTS) return null;
   if (isArr(rhs) && rhs[0] === "$Vec") return null; // named vector field, not a number
+  if (H && H.units.includes(lhs)) return null; // i, j, k ... are imaginary units
   const fs = freeSymbols(rhs);
-  if (fs.has("x") || fs.has("y") || fs.has("z") || (reserved.has("w") && fs.has("w"))) return null;
+  if (reserved.has(lhs)) {
+    if (mode !== "4d" || lhs !== "w" || row.asGraph || fs.has("w")) return null;
+    if (!fs.has("x") && !fs.has("y") && !fs.has("z")) return null; // w = 2 is the slice w = 2
+    if (H?.id === "complex" && onlyZ(fs)) return null; // w = f(z): the graph of a complex function
+    if (row.visible === false) return { name: lhs, body: rhs, slice: true, off: true };
+    return { name: lhs, body: rhs, slice: true };
+  }
+  if (fs.has(lhs)) return null; // a = a + 1 is an equation, not a definition
   return { name: lhs, body: rhs };
 }
 
 const INEQ = new Set(["Less", "LessEqual", "Greater", "GreaterEqual"]);
 
-export function analyze(rows, { angle = "rad", P = {}, mode = "2d" } = {}) {
+export function analyze(rows, { angle = "rad", P = {}, mode = "2d", numbers = "real" } = {}) {
   const results = new Map();
   const params = new Set();
   const funcs = new Map();
   const vars = new Map();
-  const ctx = { funcs, vars, angle, mode };
+  const H = algebra(numbers); // null for the real numbers
+  const ctx = { funcs, vars, angle, mode, H };
   const reserved = mode === "4d" ? RESERVED_4D : mode === "3d" ? RESERVED_3D : RESERVED;
+  const ordered = !!H && H.id !== "complex"; // i² = j in T, ij ≠ ji in H and O
 
   // ---- pass 1: parse + collect definitions ----
   const parsed = rows.map((row) => {
-    const p = parseLatex(row.latex);
+    const p = parseLatex(row.latex, { ordered });
     const out = { row, ...p };
     if (p.ast) {
       const f = functionDef(p.ast);
-      const v = f ? null : variableDef(p.ast, reserved);
+      const v = f ? null : variableDef(p.ast, reserved, { mode, row, H });
       const def = f || v;
       if (def) {
-        const dup = funcs.has(def.name) || vars.has(def.name);
+        const dup = funcs.has(def.name) || (vars.has(def.name) && !v?.off);
         if (dup) out.error = `${def.name} is already defined`;
         else if (f) funcs.set(f.name, f);
-        else vars.set(v.name, v.body);
+        else if (!v.off) vars.set(v.name, v.body);
         out.def = f ? { type: "function", ...f } : { type: "variable", ...v };
       }
     }
     return out;
   });
 
+  // ---- the hypercomplex coordinate q (and z = x + iy for complex numbers in 2D)
+  if (H) {
+    const comps = hyperCoords(mode, H);
+    const unitAst = (k) => (k === 1 ? ["Complex", 0, 1] : H.units[k - 1]);
+    const q = ["Add", ...comps.map((c, k) => (k === 0 ? c : ["Multiply", c, unitAst(k)]))];
+    if (!vars.has("q") && !funcs.has("q")) vars.set("q", q);
+    if (H.id === "complex" && mode === "2d" && !vars.has("z") && !funcs.has("z")) vars.set("z", X_IY);
+  }
+
   const fail = (id, message) => results.set(id, { id, status: "error", error: message, kind: "error" });
 
   let deps = new Set(); // slider names the row being classified depends on
   const build = (ast, args) => {
     const inl = inline(ast, ctx);
-    const { fn, used } = compileAst(inl, args, P);
+    let fn;
+    let hfn = null;
+    let used;
+    if (H) {
+      ({ fn: hfn, used } = compileAstH(inl, args, P, H));
+      // the plain plotting code wants real numbers: anything else is "undefined"
+      fn = (...a) => {
+        const v = hfn(...a);
+        return H.isReal(v) ? v[0] : NaN;
+      };
+    } else ({ fn, used } = compileAst(inl, args, P));
     for (const n of used) {
       if (!args.includes(n)) {
         params.add(n);
         deps.add(n);
       }
     }
-    return { fn, used, ast: inl };
+    return { fn, hfn, used, ast: inl };
   };
 
   // ---- pass 2: classify + compile ----
@@ -100,8 +139,12 @@ export function analyze(rows, { angle = "rad", P = {}, mode = "2d" } = {}) {
         item.ast = expandNabla(item.ast, ctx); // ∇f, ∇·F, ∇×F, ∇²f
         item.nabla = true;
       }
-      const res = mode === "4d" ? classify4(item, ctx, build, row) : mode === "3d" ? classify3(item, ctx, build, row) : classify(item, ctx, build, row);
+      const res =
+        (item.def && classifyDef(item, ctx, build, row, mode)) ||
+        (H && classifyHyper(item, ctx, build, row, mode)) ||
+        (mode === "4d" ? classify4(item, ctx, build, row) : mode === "3d" ? classify3(item, ctx, build, row) : classify(item, ctx, build, row));
       res.deps = [...deps];
+      if (H) res.format = (v) => formatHyper(v, H.id);
       if (item.nabla) {
         res.calc = true;
         res.exact = item.ast;
@@ -125,8 +168,220 @@ export function analyze(rows, { angle = "rad", P = {}, mode = "2d" } = {}) {
     }
   }
 
-  if (mode === "4d") params.add("w"); // the slice position is always a slider
-  return { results, params };
+  if (mode === "4d" && !vars.has("w")) params.add("w"); // the slice position is a slider unless a row sets w
+  return { results, params, wDefined: mode === "4d" && vars.has("w") };
+}
+
+// q's components: the coordinates of the view first, sliders q_j, q_k, ... for the rest
+export function hyperCoords(mode, H) {
+  const coords = COORDS[mode];
+  const out = [];
+  for (let k = 0; k < H.n; k++) out.push(k < coords.length ? coords[k] : `q_${H.units[k - 1]}`);
+  return out;
+}
+
+// ------------------------------------------------------------------ definitions
+function classifyDef(item, ctx, build, row, mode) {
+  const def = item.def;
+  const base = { id: row.id, status: "ok", calc: hasHead(item.ast, CALCULUS) };
+  if (def.type === "function") {
+    const args = def.params;
+    build(def.body, args.length ? args : ["x"]);
+    return { ...base, kind: "function", name: def.name, params: args };
+  }
+  const inl = inline(def.body, ctx);
+  const fs = freeSymbols(inl);
+  if (mode !== "2d" && fs.has("theta")) throw new Error("Polar equations are drawn in 2D mode");
+  const coords = COORDS[mode].filter((c) => fs.has(c));
+  if (def.slice) {
+    // 4D: w = f(x, y, z)
+    const b = build(def.body, ["x", "y", "z"]);
+    return { ...base, kind: "definition", name: "w", slice: true, off: !!def.off, coords: ["x", "y", "z"].filter((c) => fs.has(c)), symAst: b.ast, scalarAst: b.ast };
+  }
+  if (coords.length) {
+    if (ctx.H?.id === "complex" && mode === "2d") {
+      // w = f(z): a definition that is also worth seeing
+      const b = build(def.body, ["x", "y"]);
+      return { ...base, kind: "domain", name: def.name, defines: true, hfn: b.hfn, symAst: b.ast };
+    }
+    const b = build(def.body, COORDS[mode]);
+    return { ...base, kind: "definition", name: def.name, coords, symAst: b.ast };
+  }
+  const b = build(def.body, []);
+  if (ctx.H) {
+    const point = ctx.H.id === "complex" && mode === "2d" ? () => b.hfn() : null;
+    return { ...base, kind: "variable", name: def.name, value: () => b.hfn(), hyper: true, point, symAst: b.ast };
+  }
+  return { ...base, kind: "variable", name: def.name, value: () => b.fn(), symAst: b.ast };
+}
+
+// ------------------------------------------------------------------ number systems
+// Does a function of n real coordinates ever leave the real line? (sampled)
+function nonReal(hfn, n, H) {
+  if (!hfn) return false;
+  const pts = n === 0 ? [[]] : grid(n);
+  for (const p of pts) {
+    const v = hfn(...p);
+    if (!v.every(Number.isFinite)) continue;
+    if (!H.isReal(v, 1e-7)) return true;
+  }
+  return false;
+}
+const SAMPLE = [-3.7, -2.1, -0.9, 0.35, 1.3, 2.6, 4.1];
+function grid(n) {
+  const k = n === 1 ? SAMPLE : n === 2 ? SAMPLE : n === 3 ? SAMPLE.slice(1, 6) : [-2.1, -0.9, 0.35, 2.6];
+  let out = [[]];
+  for (let d = 0; d < n; d++) out = out.flatMap((p) => k.map((v) => [...p, v]));
+  return out;
+}
+const rgbAt = (hfn) => {
+  const tmp = [0, 0, 0];
+  return (...a) => {
+    const c = phaseColor(hfn(...a), tmp);
+    return [c[0] / 255, c[1] / 255, c[2] / 255];
+  };
+};
+
+const LEVEL_NOTE = (H, level) => `Surface |f| = ${level}, coloured by the phase of f (${H.id === "tri" ? "tricomplex" : H.id === "quat" ? "quaternion" : "octonion"} values)`;
+
+// Rows whose meaning depends on the number system. Returns null to fall through to
+// the ordinary (real-valued) classifiers, which still work: a real-valued result of
+// complex arithmetic (|z| = 1, Re(z²) = 0, ...) plots like any other.
+function classifyHyper(item, ctx, build, row, mode) {
+  const { H } = ctx;
+  const { ast } = item;
+  const head = isArr(ast) ? ast[0] : null;
+  const base = { id: row.id, status: "ok", calc: hasHead(ast, CALCULUS) };
+  const complex = H.id === "complex";
+  const coords = COORDS[mode];
+  const S = freeSymbols(inline(ast, ctx));
+  const used = coords.filter((c) => S.has(c));
+  const level = row.level ?? 1;
+  if (head === "$Vec" || INEQ.has(head)) return null;
+
+  // 4D: the graph of a complex function, w = f(z), as a surface in C² = R⁴
+  if (mode === "4d" && complex && head !== "Tuple" && head !== "List") {
+    let rhs = null;
+    if (head === "Equal" && ast[1] === "w" && onlyZ(freeSymbols(inline(ast[2], ctx)))) rhs = ast[2];
+    else if (head !== "Equal" && onlyZ(S)) rhs = ast;
+    if (rhs) {
+      const b = build(substitute(rhs, { z: X_IY }), ["x", "y"]);
+      const f = b.hfn;
+      return {
+        ...base,
+        kind: "cgraph4",
+        f4: (u, v) => {
+          const w = f(u, v);
+          return [u, v, w[0], w[1]];
+        },
+        urange: [row.umin ?? null, row.umax ?? null],
+        vrange: [row.vmin ?? null, row.vmax ?? null],
+        hint: "Graph of w = f(z) in ℂ² = ℝ⁴: x = Re z, y = Im z, then Re w and Im w on the 3rd and 4th axes (colour = Im w). Rotate in 4D to look at it from other sides.",
+      };
+    }
+  }
+
+  if (head === "Tuple") return null;
+  if (head === "List") {
+    // a list of complex numbers: points in the Argand plane
+    const items = ast.slice(1);
+    if (!complex || mode !== "2d" || !items.length || items.some((p) => isArr(p) && p[0] === "Tuple")) return null;
+    const built = items.map((p) => build(p, []).hfn);
+    return { ...base, kind: "points", items: built.map((f) => ({ fx: () => f()[0], fy: () => f()[1] })) };
+  }
+
+  const re = (f) => (...a) => f(...a)[0];
+  const im = (f) => (...a) => f(...a)[1];
+
+  if (head === "Equal") {
+    const [, l, r] = ast;
+    // explicit forms first: y = f(x) with a complex f draws Re and Im
+    if (mode === "2d" && (l === "y" || l === "x") && !freeSymbols(inline(r, ctx)).has(l)) {
+      const arg = l === "y" ? "x" : "y";
+      const b = build(r, [arg]);
+      if (!nonReal(b.hfn, 1, H)) return null;
+      return { ...base, kind: "explicit", axis: l, fn: re(b.hfn), fnIm: complex ? im(b.hfn) : null, symAst: b.ast, hint: complex ? "Complex values: solid = real part, dashed = imaginary part" : "Drawn: the real part" };
+    }
+    if (mode === "3d" && l === "z" && !freeSymbols(inline(r, ctx)).has("z")) {
+      const b = build(r, ["x", "y"]);
+      if (!nonReal(b.hfn, 2, H)) return null;
+      return modulusSurface(base, b, H);
+    }
+    if (mode === "2d" && (l === "r" || item.def)) return null;
+    const F = ["Subtract", l, r];
+    const b = build(F, coords);
+    if (!used.length || !nonReal(b.hfn, coords.length, H)) return null;
+    const eq = [inline(l, ctx), inline(r, ctx)];
+    if (mode === "2d") {
+      return {
+        ...base,
+        kind: "implicit",
+        fn: re(b.hfn),
+        fnIm: complex ? im(b.hfn) : null,
+        eq,
+        hint: complex ? "Both sides are complex: solid where the real parts agree, dashed where the imaginary parts agree. The solutions are where the two cross." : "Drawn where the real parts agree; use |·| or Re(·) for other conditions",
+      };
+    }
+    const note = "Drawn where the real parts agree; use |·| or Re(·) for other conditions";
+    if (mode === "3d") return { ...base, kind: "implicit3", fn: re(b.hfn), colorAt: rgbAt(b.hfn), eq, hint: note };
+    return { ...base, kind: "implicit4", fn4: re(b.hfn), color4: rgbAt(b.hfn), eq, hint: note };
+  }
+
+  if (item.def) return null;
+
+  // bare expressions
+  if (!used.length) {
+    const b = build(ast, []);
+    const shown = complex && mode === "2d";
+    return {
+      ...base,
+      kind: "value",
+      value: () => b.hfn(),
+      hyper: true,
+      symAst: b.ast,
+      approx: hasHead(ast, new Set(["$Int", "$Lim"])),
+      point: shown ? () => b.hfn() : null, // complex numbers are points of the plane
+    };
+  }
+  if (mode === "2d") {
+    if (!S.has("y")) {
+      const b = build(ast, ["x"]);
+      if (!nonReal(b.hfn, 1, H)) return null;
+      return { ...base, kind: "explicit", axis: "y", fn: re(b.hfn), fnIm: complex ? im(b.hfn) : null, symAst: b.ast, hint: complex ? "Complex values: solid = real part, dashed = imaginary part" : "Drawn: the real part" };
+    }
+    const b = build(ast, ["x", "y"]);
+    return { ...base, kind: "domain", hfn: b.hfn, symAst: b.ast, scalarAst: b.ast };
+  }
+  if (mode === "3d") {
+    if (complex || !S.has("z")) {
+      const b = build(ast, ["x", "y"]);
+      if (S.has("z") || !nonReal(b.hfn, 2, H)) return null;
+      return modulusSurface(base, b, H);
+    }
+    const b = build(ast, ["x", "y", "z"]);
+    if (!nonReal(b.hfn, 3, H)) return null;
+    const f = b.hfn;
+    return { ...base, kind: "implicit3", fn: (x, y, z) => H.norm(f(x, y, z)) - level, colorAt: rgbAt(f), level: true, hint: LEVEL_NOTE(H, level) };
+  }
+  // 4D
+  if (complex) return null;
+  const b = build(ast, coords);
+  if (!nonReal(b.hfn, 4, H)) return null;
+  const f = b.hfn;
+  return { ...base, kind: "implicit4", fn4: (x, y, z, w) => H.norm(f(x, y, z, w)) - level, color4: rgbAt(f), level: true, hint: LEVEL_NOTE(H, level) };
+}
+
+function modulusSurface(base, b, H) {
+  const f = b.hfn;
+  return {
+    ...base,
+    kind: "surface",
+    axis: "z",
+    args: ["x", "y"],
+    fn: (x, y) => H.norm(f(x, y)),
+    colorAt: rgbAt(f),
+    hint: "Height = |f|, colour = phase (red positive real, cyan negative real): zeros sit on the floor, poles shoot up",
+  };
 }
 
 function classify(item, ctx, build, row) {
@@ -134,17 +389,6 @@ function classify(item, ctx, build, row) {
   const id = row.id;
   const base = { id, status: "ok", calc: hasHead(ast, CALCULUS) };
   const head = isArr(ast) ? ast[0] : null;
-
-  if (item.def) {
-    if (item.def.type === "function") {
-      // Compile once to surface errors early (params become sliders).
-      const args = item.def.params;
-      build(item.def.body, args.length ? args : ["x"]);
-      return { ...base, kind: "function", name: item.def.name, params: args };
-    }
-    const b = build(item.def.body, []);
-    return { ...base, kind: "variable", name: item.def.name, value: () => b.fn(), symAst: b.ast };
-  }
 
   if (head === "$Vec" || (head === "Equal" && isSym(ast[1]) && isArr(ast[2]) && ast[2][0] === "$Vec")) {
     const named = head === "Equal";
@@ -176,7 +420,7 @@ function classify(item, ctx, build, row) {
       };
     }
     const F = ["Subtract", l, r];
-    const fs = freeSymbols(F);
+    const fs = freeSymbols(inline(F, ctx));
     if (!fs.has("x") && !fs.has("y")) {
       throw new Error("This equation has no x or y to graph");
     }
@@ -284,17 +528,6 @@ function classify3(item, ctx, build, row) {
   const id = row.id;
   const base = { id, status: "ok", calc: hasHead(ast, CALCULUS) };
   const head = isArr(ast) ? ast[0] : null;
-
-  if (item.def) {
-    if (item.def.type === "function") {
-      const args = item.def.params;
-      build(item.def.body, args.length ? args : ["x"]);
-      return { ...base, kind: "function", name: item.def.name, params: args };
-    }
-    if (freeSymbols(item.def.body).has("theta")) throw new Error("Polar equations are drawn in 2D mode");
-    const b = build(item.def.body, []);
-    return { ...base, kind: "variable", name: item.def.name, value: () => b.fn(), symAst: b.ast };
-  }
 
   const S = freeSymbols(inline(ast, ctx));
   const hasS = (n) => S.has(n);
@@ -408,7 +641,6 @@ function classify4(item, ctx, build, row) {
   const id = row.id;
   const base = { id, status: "ok", calc: hasHead(ast, CALCULUS) };
   const head = isArr(ast) ? ast[0] : null;
-  if (item.def) return classify3(item, ctx, build, row);
 
   const S = freeSymbols(inline(ast, ctx));
   const hasS = (n) => S.has(n);

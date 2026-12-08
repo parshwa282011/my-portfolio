@@ -11,6 +11,7 @@ import {
 import { explicitPOIs, intersections } from "./poi.js";
 import { drawArrows, drawStreamlines } from "./field2d.js";
 import { vfOptions } from "./colormap.js";
+import { DomainLayers } from "./domain.js";
 
 const css = (el, name, fallback) => getComputedStyle(el).getPropertyValue(name).trim() || fallback;
 
@@ -23,8 +24,12 @@ const fmt = (v) => {
 };
 
 export class GraphCanvas {
-  constructor(canvas, { view, onViewChange } = {}) {
+  constructor(canvas, { view, onViewChange, P } = {}) {
     this.canvas = canvas;
+    this.P = P || {};
+    this.domains = new DomainLayers(() => this.invalidate());
+    this._serial = new WeakMap(); // result -> number, so a recompiled row redraws its colouring
+    this._serialN = 0;
     this.ctx = canvas.getContext("2d");
     this.base = document.createElement("canvas");
     this.baseCtx = this.base.getContext("2d");
@@ -214,6 +219,23 @@ export class GraphCanvas {
 
   _updateHover(px, py) {
     const best = this._nearest(px, py);
+    if (!best) {
+      const dom = [...this.items].reverse().find((i) => i.row.visible && i.result.status === "ok" && i.result.kind === "domain");
+      if (dom && dom.result.format) {
+        const x = this.view.wx(px);
+        const y = this.view.wy(py);
+        let val = "";
+        try {
+          val = dom.result.format(dom.result.hfn(x, y));
+        } catch {
+          val = "undefined";
+        }
+        this.hover = { id: dom.row.id, color: dom.row.color, px, py, x, y, label: `f = ${val}`, free: true };
+        this.canvas.style.cursor = "crosshair";
+        this.schedule();
+        return;
+      }
+    }
     const next = best
       ? {
           id: best.item.row.id,
@@ -255,13 +277,29 @@ export class GraphCanvas {
     ctx.fillStyle = colors.bg;
     ctx.fillRect(0, 0, v.w, v.h);
 
+    // 0) domain colouring (complex functions of z = x + iy) under everything else
+    const live = new Set();
+    let domains = 0;
+    for (const item of this.items) {
+      const { row, result } = item;
+      if (!row.visible || result.status !== "ok" || result.kind !== "domain") continue;
+      live.add(row.id);
+      if (!this._serial.has(result)) this._serial.set(result, ++this._serialN);
+      const key = JSON.stringify([v.cx, v.cy, v.scale, v.w, v.h, (result.deps || []).map((n) => this.P[n]), this._serial.get(result)]);
+      this.domains.draw(ctx, row.id, result.hfn, v, key, this.interacting);
+      domains++;
+      item.cache = { domain: result };
+    }
+    this.domains.prune(live);
+    if (domains) ctx.globalAlpha = 0.45;
     this._drawGrid(ctx, colors);
+    ctx.globalAlpha = 1;
 
     const quality = this.interacting ? 2 : 1;
 
     // 1) shaded regions
     for (const item of this.items) {
-      item.cache = null;
+      if (item.result.kind !== "domain") item.cache = null;
       const { row, result } = item;
       if (!row.visible || result.status !== "ok") continue;
       if (result.kind === "inequality") {
@@ -284,6 +322,19 @@ export class GraphCanvas {
       switch (result.kind) {
         case "explicit":
           paths = explicitPaths(result.fn, v, result.axis);
+          if (result.fnIm) {
+            // imaginary part of a complex-valued f(x): dashed
+            ctx.save();
+            ctx.setLineDash([6, 5]);
+            ctx.globalAlpha = 0.85;
+            ctx.beginPath();
+            for (const path of explicitPaths(result.fnIm, v, result.axis)) {
+              ctx.moveTo(path[0], path[1]);
+              for (let i = 2; i < path.length; i += 2) ctx.lineTo(path[i], path[i + 1]);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
           break;
         case "parametric":
           paths = parametricPaths(result.fx, result.fy, v, result.range, this.interacting ? 1200 : 3000);
@@ -305,7 +356,36 @@ export class GraphCanvas {
           }
           ctx.stroke();
           ctx.setLineDash([]);
+          if (result.fnIm) {
+            const im = implicitSegments(result.fnIm, v, 4 * quality);
+            ctx.save();
+            ctx.setLineDash([6, 5]);
+            ctx.beginPath();
+            for (let i = 0; i < im.length; i += 4) {
+              ctx.moveTo(im[i], im[i + 1]);
+              ctx.lineTo(im[i + 2], im[i + 3]);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
           item.cache = { segs };
+          break;
+        }
+        case "value":
+        case "variable": {
+          // a complex constant is a point of the plane (Argand diagram)
+          if (!result.point) break;
+          const val = result.point();
+          if (!Array.isArray(val) || !Number.isFinite(val[0]) || !Number.isFinite(val[1])) break;
+          const p = { x: val[0], y: val[1], px: v.sx(val[0]), py: v.sy(val[1]), label: result.name || "" };
+          ctx.fillStyle = row.color;
+          ctx.strokeStyle = colors.bg;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          item.cache = { pts: [p] };
           break;
         }
         case "point":
@@ -484,7 +564,10 @@ export class GraphCanvas {
       this._label(ctx, `(${fmt(p.x)}, ${fmt(p.y)})`, px, py, bg, text, true);
     }
 
-    if (this.hover) {
+    if (this.hover?.free) {
+      const h = this.hover;
+      this._label(ctx, `z = ${fmtZ(h.x, h.y)}   ${h.label}`, h.px, h.py, bg, text);
+    } else if (this.hover) {
       const h = this.hover;
       ctx.beginPath();
       ctx.arc(h.px, h.py, 6, 0, Math.PI * 2);
@@ -533,6 +616,8 @@ export class GraphCanvas {
     });
   }
 }
+
+const fmtZ = (x, y) => `${fmt(x)} ${y < 0 ? "−" : "+"} ${fmt(Math.abs(y))}i`;
 
 function withAlpha(hex, a) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);

@@ -1,17 +1,21 @@
 import "mathlive/fonts.css";
-import { MathfieldElement } from "mathlive";
+import "mathlive/static.css";
+import { MathfieldElement, convertLatexToMarkup } from "mathlive";
 import { analyze } from "../engine/analyze.js";
 import { GraphCanvas } from "../render2d/canvas.js";
 import { Symbolic } from "../symbolic/bridge.js";
 import { toLatex } from "../engine/latex.js";
 import { divergence, curl, gradient } from "../engine/vector.js";
 import { vfOptions } from "../render2d/colormap.js";
+import { SYSTEMS, formatHyper } from "../engine/hyper.js";
+import { functionCatalog } from "../engine/functions.js";
 import {
   defaultDoc,
   exampleRows,
   BOX_PRESETS,
   VF_STEPS,
   newRow,
+  NUMBER_SYSTEMS,
   loadLocal,
   saveLocal,
   readHash,
@@ -31,7 +35,9 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 
+let numSys = "real";
 const fmtNum = (v) => {
+  if (Array.isArray(v)) return formatHyper(v, numSys);
   if (typeof v !== "number") return String(v);
   if (Number.isNaN(v)) return "undefined";
   if (!Number.isFinite(v)) return v > 0 ? "∞" : "−∞";
@@ -93,6 +99,18 @@ export function startApp(root) {
         </div>
         <button class="icon-btn" data-act="settings" title="Settings" aria-label="Settings">⚙</button>
       </header>
+      <div class="num-bar">
+        <span class="num-label">Numbers</span>
+        <div class="seg small" role="group" aria-label="Number system">
+          <button type="button" data-act="numbers" data-sys="real" title="Real numbers">ℝ</button>
+          <button type="button" data-act="numbers" data-sys="complex" title="Complex numbers a + bi (z = x + iy)">ℂ</button>
+          <button type="button" data-act="numbers" data-sys="tri" title="3D tricomplex numbers a + bi + cj (i³ = 1, j = i²)">𝕋</button>
+          <button type="button" data-act="numbers" data-sys="quat" title="Quaternions a + bi + cj + dk (ij = k = −ji)">ℍ</button>
+          <button type="button" data-act="numbers" data-sys="oct" title="Octonions: 8 components, units i j k l m n o">𝕆</button>
+        </div>
+        <button type="button" class="chip small fn-btn" data-act="functions" title="Every built-in function, with examples">ƒ Functions</button>
+      </div>
+      <div class="num-note" hidden></div>
       <div class="insert-bar" role="toolbar" aria-label="Insert"></div>
       <div class="side-scroll">
         <div class="rows" role="list"></div>
@@ -206,6 +224,16 @@ export function startApp(root) {
         </div>
       </form>
     </dialog>
+    <dialog class="settings fn-dialog">
+      <form method="dialog">
+        <div class="fn-head">
+          <h2>Functions</h2>
+          <input type="search" class="fn-search" placeholder="Search: zeta, bessel, gamma…" aria-label="Search functions" />
+          <button class="icon-btn" aria-label="Close">×</button>
+        </div>
+        <div class="fn-body"></div>
+      </form>
+    </dialog>
     <div class="toast" role="status" aria-live="polite"></div>
   `;
 
@@ -221,10 +249,12 @@ export function startApp(root) {
   const glNote = $(".gl-note", root);
   const graph = new GraphCanvas(canvasEl, {
     view: doc.view,
+    P,
     onViewChange: () => saveSoon(),
   });
+  let wDefined = false; // 4D: a row sets w = f(x, y, z)
   const invalidate = () => (doc.mode !== "2d" ? graph3?.invalidate() : graph.invalidate());
-  const settings3 = () => ({ ...doc.settings, mode4: doc.mode === "4d", view4: doc.view4 });
+  const settings3 = () => ({ ...doc.settings, mode4: doc.mode === "4d", view4: doc.view4, wDefined });
   const pushSettings = () => {
     graph.setSettings(doc.settings);
     graph3?.setSettings(settings3());
@@ -294,7 +324,8 @@ export function startApp(root) {
     swatch.addEventListener("click", () => {
       row.visible = !row.visible;
       paintSwatch(row, state);
-      pushItems();
+      if (doc.mode === "4d" && /^\s*w\s*=/.test(row.latex)) refresh(); // turns a w = f(x,y,z) row on / off
+      else pushItems();
       saveSoon();
     });
     color.value = row.color;
@@ -431,8 +462,13 @@ export function startApp(root) {
   }
 
   function refresh() {
-    const out = analyze(doc.rows, { angle: doc.settings.angle, P, mode: doc.mode });
+    numSys = doc.settings.numbers || "real";
+    const out = analyze(doc.rows, { angle: doc.settings.angle, P, mode: doc.mode, numbers: numSys });
     results = out.results;
+    if (out.wDefined !== wDefined) {
+      wDefined = out.wDefined;
+      graph3?.setSettings(settings3());
+    }
 
     // Reconcile sliders with the free parameters discovered in the rows.
     for (const name of out.params) {
@@ -440,7 +476,9 @@ export function startApp(root) {
         doc.sliders[name] =
           name === "w" && doc.mode === "4d"
             ? { value: 0, min: doc.settings.box.w[0], max: doc.settings.box.w[1], step: 0.05 }
-            : { value: 1, min: -10, max: 10, step: 0.1 };
+            : /^q_[a-z]$/.test(name)
+              ? { value: 0, min: -3, max: 3, step: 0.05 } // the components of q that are not on screen
+              : { value: 1, min: -10, max: 10, step: 0.1 };
       }
       P[name] = doc.sliders[name].value;
     }
@@ -496,6 +534,26 @@ export function startApp(root) {
     } else if (res.kind === "multivar") {
       st.msg.classList.add("note");
       st.msg.textContent = res.hint;
+    } else if (res.kind === "cgraph4") {
+      st.rangeBox.hidden = false;
+      const box = doc.settings.box;
+      st.rangeBox.replaceChildren(
+        ...rangeInputs("Re z", [res.urange[0] ?? box.x[0], res.urange[1] ?? box.x[1]], row, "umin", "umax"),
+        el("span", { className: "gap" }),
+        ...rangeInputs("Im z", [res.vrange[0] ?? box.y[0], res.vrange[1] ?? box.y[1]], row, "vmin", "vmax")
+      );
+    }
+    if (res.hint && res.kind !== "multivar") {
+      st.msg.className = "row-msg note";
+      st.msg.textContent = res.hint;
+    }
+    if (res.kind === "domain") {
+      st.msg.className = "row-msg note";
+      st.msg.textContent = `${res.defines ? `defines ${res.name}. ` : ""}Domain colouring: hue = phase, dark = 0, bright = ∞, rings every doubling of |f|. Hover the plane to read values.`;
+    }
+    if (res.level) {
+      st.rangeBox.hidden = false;
+      st.rangeBox.replaceChildren(el("span", { textContent: "draw where |f| =" }), numInput(row.level ?? 1, (v) => v > 0 && setRange(row, "level", v)));
     }
 
     renderAuto(row, res);
@@ -506,7 +564,7 @@ export function startApp(root) {
       b.addEventListener("click", fn);
       st.actions.append(b);
     };
-    if (res.symAst) {
+    if (res.symAst && (numSys === "real" || numSys === "complex")) {
       const calcRow = res.calc || res.status === "needs-symbolic";
       add("Exact", "Compute exactly with SymPy", () => runSymbolic(row, "exact", res), calcRow);
       if (res.kind !== "variable") {
@@ -530,7 +588,18 @@ export function startApp(root) {
         if (free.has(v)) add(`Solve for ${v}`, `Solve the equation for ${v}`, () => runSolve(row, res, v));
       }
     }
-    st.actions.classList.toggle("always", !!(res.calc || res.status === "needs-symbolic"));
+    if (doc.mode === "4d" && res.kind === "definition" && res.slice) {
+      add("Draw as hypersurface", "Draw w = f(x,y,z) as a shape instead of using it to set w", () => {
+        row.asGraph = true;
+        scheduleRefresh();
+      });
+    } else if (doc.mode === "4d" && row.asGraph && /^\s*w\s*=/.test(row.latex)) {
+      add("Use to set w", "Slice every object along this hypersurface instead of drawing it", () => {
+        delete row.asGraph;
+        scheduleRefresh();
+      });
+    }
+    st.actions.classList.toggle("always", !!(res.calc || res.status === "needs-symbolic" || res.slice || row.asGraph));
     const saved = symResults.get(row.id);
     if (saved) showSymbolic(row, saved);
   }
@@ -680,6 +749,13 @@ export function startApp(root) {
     } else if (res.kind === "function") {
       st.msg.className = "row-msg note";
       st.msg.textContent = `defines ${res.name}(${res.params.join(", ")})`;
+    } else if (res.kind === "definition") {
+      st.msg.className = "row-msg note";
+      if (res.slice) {
+        st.msg.textContent = res.off
+          ? "Off: w is the slider. Turn the row on to set w from x, y, z instead."
+          : "w is set by this row, so every 4D object is cut along the hypersurface w = f(x, y, z) instead of a flat slice.";
+      } else st.msg.textContent = `defines ${res.name} in terms of ${res.coords.join(", ")}: use ${res.name} in other rows`;
     }
   }
 
@@ -965,6 +1041,12 @@ export function startApp(root) {
       case "mode":
         setMode(btn.dataset.mode);
         break;
+      case "numbers":
+        setNumbers(btn.dataset.sys);
+        break;
+      case "functions":
+        openFunctions();
+        break;
       case "zoom-in":
       case "zoom-out": {
         const f = btn.dataset.act === "zoom-in" ? 1.5 : 1 / 1.5;
@@ -1070,6 +1152,7 @@ export function startApp(root) {
   function syncFourBar() {
     fourBar.hidden = doc.mode !== "4d";
     if (doc.mode !== "4d") return;
+    fourBar.classList.toggle("w-set", wDefined);
     const s = doc.sliders.w;
     const wr = $("[data-fb=w]", fourBar);
     const wnum = $("[data-fb=wnum]", fourBar);
@@ -1208,6 +1291,7 @@ export function startApp(root) {
       graph.invalidate();
     }
     document.title = `Better Desmos · ${doc.mode.toUpperCase()}`;
+    syncNumbersUI();
     refreshInsertBar();
     syncFourBar();
     if (three) {
@@ -1247,11 +1331,120 @@ export function startApp(root) {
     refresh();
   }
 
+  // ------------------------------------------------------------------ number systems
+  const NUM_NOTES = {
+    complex: {
+      "2d": "z = x + iy. A function of z is drawn by domain colouring; i is the imaginary unit.",
+      "3d": "Write f(x + iy) (or use q = x + iy): height = |f|, colour = phase.",
+      "4d": "w = f(z) draws the graph of a complex function in ℂ² = ℝ⁴. Other rows use x, y, z, w as usual.",
+    },
+    tri: "q = x + yi + zj with i³ = 1, j = i², ij = 1: commutative, associative, and splits as ℝ ⊕ ℂ (there is no 3D division algebra, so some numbers have no inverse).",
+    quat: "q = x + yi + zj + wk with i² = j² = k² = ijk = −1. Multiplication keeps the order you type: ij = k but ji = −k.",
+    oct: "q = x + yi + zj + wk + … with 7 units i j k l m n o. Neither commutative nor associative: (ij)l ≠ i(jl). Components that do not fit on screen are sliders q_l … q_o.",
+  };
+  function syncNumbersUI() {
+    const sys = doc.settings.numbers || "real";
+    root.dataset.numbers = sys;
+    for (const b of root.querySelectorAll("[data-act=numbers]")) b.setAttribute("aria-pressed", String(b.dataset.sys === sys));
+    const note = $(".num-note", root);
+    const n = NUM_NOTES[sys];
+    const text = typeof n === "object" ? n[doc.mode] : n;
+    note.hidden = !text;
+    note.textContent = text || "";
+  }
+
+  function setNumbers(sys) {
+    if (!NUMBER_SYSTEMS.includes(sys) || sys === doc.settings.numbers) return;
+    doc.settings.numbers = sys;
+    symResults.clear();
+    opsResults.clear();
+    paramKey = "";
+    syncNumbersUI();
+    refreshInsertBar();
+    refresh();
+    toast(`${SYSTEMS[sys].label} ${SYSTEMS[sys].symbol}`);
+  }
+
+  // ---- the function reference
+  const fnDialog = $("dialog.fn-dialog", root);
+  const fnBody = $(".fn-body", fnDialog);
+  const fnSearch = $(".fn-search", fnDialog);
+  const EXAMPLES = {
+    real: {
+      "2d": ["y=\\zeta\\left(x\\right)", "y=\\Gamma\\left(x\\right)", "y=J_0\\left(x\\right)", "y=\\operatorname{siegelz}\\left(x\\right)", "y=W\\left(x\\right)", "y=\\operatorname{Ai}\\left(x\\right)"],
+      "3d": ["z=J_0\\left(\\sqrt{x^2+y^2}\\right)", "z=\\operatorname{erf}\\left(x\\right)\\operatorname{erf}\\left(y\\right)"],
+      "4d": ["w=\\frac{1}{z}", "x^2+y^2+z^2+w^2=9"],
+    },
+    complex: {
+      "2d": ["\\zeta\\left(z\\right)", "\\Gamma\\left(z\\right)", "\\frac{z^3-1}{z^2+1}", "w=\\sin\\left(\\frac{1}{z}\\right)", "\\operatorname{kleinj}\\left(z\\right)", "y=\\Gamma\\left(ix\\right)", "\\left|z^2-1\\right|=1", "e^{i\\pi}"],
+      "3d": ["\\Gamma\\left(x+iy\\right)", "\\zeta\\left(x+iy\\right)", "\\frac{1}{\\left(x+iy\\right)^2+1}"],
+      "4d": ["w=\\frac{1}{z}", "w=z^2", "w=e^{z}", "w=\\sqrt{z}"],
+    },
+    tri: { all: ["q^2", "e^{q}", "\\left|q^3-1\\right|=1", "ij", "\\frac{1}{1+2i+3j}"] },
+    quat: { all: ["q^2+0.5j", "\\left|q^2+1\\right|=1", "ij-ji", "e^{\\pi\\frac{i+j+k}{\\sqrt{3}}}", "\\zeta\\left(2+j\\right)"] },
+    oct: { all: ["q^2", "\\left(ij\\right)l-i\\left(jl\\right)", "\\left|q\\right|=2", "e^{\\pi o}"] },
+  };
+  function openFunctions() {
+    fnSearch.value = "";
+    renderFunctions("");
+    fnDialog.showModal();
+    fnSearch.focus();
+  }
+  const insertLatex = (latex) => {
+    const target = lastFocused && lastFocused.isConnected ? lastFocused : rowEls.get(doc.rows[doc.rows.length - 1].id)?.mf;
+    if (!target) return;
+    fnDialog.close();
+    target.focus();
+    target.insert(latex, { focus: true, feedback: false, selectionMode: "placeholder" });
+  };
+  const toTemplate = (sig) => sig.replace(/\(([^()]*)\)$/, (m, args) => `\\left(${args.split(",").map(() => "#?").join(",")}\\right)`).replace(/_\{[^}]*\}/, "_{#?}");
+  function renderFunctions(query) {
+    const q = query.trim().toLowerCase();
+    const sys = doc.settings.numbers || "real";
+    const ex = EXAMPLES[sys]?.all || EXAMPLES[sys]?.[doc.mode] || [];
+    const nodes = [];
+    if (!q && ex.length) {
+      nodes.push(el("h3", { textContent: `Try (${SYSTEMS[sys].symbol}, ${doc.mode.toUpperCase()})` }));
+      const list = el("div", { className: "fn-examples" });
+      for (const latex of ex) {
+        const b = el("button", { type: "button", className: "fn-ex", title: "Add as a new row" });
+        b.innerHTML = convertLatexToMarkup(latex);
+        b.addEventListener("click", () => {
+          fnDialog.close();
+          addRow(latex);
+        });
+        list.append(b);
+      }
+      nodes.push(list);
+    }
+    for (const [cat, fns] of functionCatalog()) {
+      const hits = fns.filter((f) => !q || f.name.toLowerCase().includes(q) || f.doc.toLowerCase().includes(q) || cat.toLowerCase().includes(q) || f.sig.toLowerCase().includes(q));
+      if (!hits.length) continue;
+      nodes.push(el("h3", { textContent: cat }));
+      const list = el("div", { className: "fn-list" });
+      for (const f of hits) {
+        const b = el("button", { type: "button", className: "fn-item", title: `Insert ${f.name}` });
+        const m = el("span", { className: "fn-sig" });
+        m.innerHTML = convertLatexToMarkup(f.sig);
+        b.append(m, el("span", { className: "fn-doc", textContent: f.doc }));
+        b.addEventListener("click", () => insertLatex(toTemplate(f.sig)));
+        list.append(b);
+      }
+      nodes.push(list);
+    }
+    if (!nodes.length) nodes.push(el("p", { className: "fn-doc", textContent: "Nothing matches. Any function can also be defined in a row: f(x) = …" }));
+    fnBody.replaceChildren(...nodes);
+  }
+  fnSearch.addEventListener("input", () => renderFunctions(fnSearch.value));
+
   // insert toolbar
   const bar = $(".insert-bar", root);
   function refreshInsertBar() {
+    const units = SYSTEMS[doc.settings.numbers || "real"].units.map((u) => [u, u === "i" ? "i" : u, `imaginary unit ${u}`]);
+    const zvar = doc.settings.numbers === "complex" ? (doc.mode === "3d" ? [] : [["z", "z", doc.mode === "4d" ? "z: w = f(z) draws the graph of a complex function" : "z = x + iy"]]) : [];
+    const qvar = doc.settings.numbers !== "real" && doc.settings.numbers !== "complex" ? [["q", "q", "q = x + yi + zj + …  (the hypercomplex coordinate)"]] : [];
     bar.replaceChildren(
-      ...INSERTS.map(([label, latex, title]) => {
+      ...[...zvar, ...qvar, ...units, ...INSERTS].map(([label, latex, title]) => {
         const b = el("button", { className: "chip small", type: "button", textContent: label, title });
         b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the caret in the field
         b.addEventListener("click", () => {

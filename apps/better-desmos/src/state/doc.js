@@ -11,8 +11,11 @@ export function newRow(doc, latex = "") {
   return { id: uid(), latex, color: COLORS[used % COLORS.length], visible: true };
 }
 
+export const NUMBER_SYSTEMS = ["real", "complex", "tri", "quat", "oct"];
+
 export const DEFAULT_SETTINGS = {
   angle: "rad",
+  numbers: "real", // real | complex | tri | quat | oct
   grid: true,
   axes: true,
   labels: true,
@@ -47,7 +50,8 @@ export function exampleRows(mode) {
       ["x^2+y^2+z^2+w^2=9"],
       ["\\left(3\\cos t,3\\sin t,3\\cos\\left(2t\\right),3\\sin\\left(2t\\right)\\right)"],
       ["\\left(2\\cos u,2\\sin u,2\\cos v,2\\sin v\\right)", { visible: false }],
-      ["w=x^2+y^2-z^2", { visible: false }],
+      ["w=x^2+y^2-z^2", { visible: false, asGraph: true }],
+      ["w=\\frac{1}{z}", { visible: false }],
       ["\\left\\langle -y,x,-w,z\\right\\rangle", { visible: false, vf: { step: 2, by: "w" } }],
     ],
   };
@@ -110,6 +114,8 @@ function cleanRows(list, seen) {
       visible: r.visible !== false,
     };
     for (const k of ["tmin", "tmax", "umin", "umax", "vmin", "vmax"]) if (isNum(r[k])) row[k] = r[k];
+    if (isNum(r.level) && r.level > 0 && r.level < 1e6) row.level = r.level;
+    if (r.asGraph === true) row.asGraph = true;
     if (r.vf && typeof r.vf === "object") row.vf = cleanVF(r.vf);
     rows.push(row);
   }
@@ -133,6 +139,7 @@ export function sanitize(raw) {
   };
   const s = raw.settings || {};
   if (s.angle === "deg" || s.angle === "rad") doc.settings.angle = s.angle;
+  if (NUMBER_SYSTEMS.includes(s.numbers)) doc.settings.numbers = s.numbers;
   for (const k of ["grid", "axes", "labels"]) if (typeof s[k] === "boolean") doc.settings[k] = s[k];
   if (isNum(s.range3) && s.range3 >= 0.5 && s.range3 <= 10000) {
     // older documents: one symmetric range for all three axes

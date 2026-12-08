@@ -1,6 +1,8 @@
 // Resolves user definitions (functions, variables) and degree mode so the
 // result only contains builtins, numbers and free parameters.
-import { BUILTIN_FUNCS, INVTRIG, TRIG, isArr, isSym, substitute } from "./ast.js";
+import { BUILTIN_FUNCS, INVTRIG, TRIG, isArr, isSym, substitute, splitSubscript } from "./ast.js";
+import { resolveFunction } from "./functions.js";
+import { expandDerivs } from "./vector.js";
 
 const DEG = ["Divide", "Pi", 180];
 const RAD = ["Divide", 180, "Pi"];
@@ -28,6 +30,17 @@ export function inline(ast, ctx, bound = new Set(), stack = []) {
   if (h === "D") {
     return ["D", go(ast[1]), ast[2]];
   }
+  if (h === "$Subst") {
+    // f'(a): differentiate symbolically, then put the argument in
+    const body = go(ast[1], new Set([...bound, ast[2]]));
+    let ex;
+    try {
+      ex = expandDerivs(body);
+    } catch {
+      throw new Error("Could not differentiate that function symbolically: use d/dx instead");
+    }
+    return substitute(ex, { [ast[2]]: go(ast[3]) });
+  }
 
   if (isSym(h) && !BUILTIN_FUNCS.has(h)) {
     if (funcs.has(h) && !bound.has(h)) {
@@ -39,6 +52,13 @@ export function inline(ast, ctx, bound = new Set(), stack = []) {
       const map = {};
       def.params.forEach((p, i) => (map[p] = r[i]));
       return go(substitute(def.body, map), bound, [...stack, `${h}()`]);
+    }
+    // special functions: J_0(x), W_{-1}(x), zeta(s), ...
+    if (!vars.has(h) && !bound.has(h)) {
+      const sub = splitSubscript(h);
+      if (sub) return go([sub.fn, sub.arg, ...r]);
+      const name = resolveFunction(h, r.length);
+      if (name) return go([name, ...r]);
     }
     // `a(x+1)` with no function `a`: implicit multiplication.
     return go(["Multiply", h, ...r]);

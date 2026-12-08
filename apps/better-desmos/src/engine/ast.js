@@ -6,9 +6,14 @@
 //   ["D", body, variable]          (higher / mixed partials are nested D's)
 //   ["$Vec", ...components]        (angle-bracket vector  <P, Q, R>)
 
+import { FUNCTION_NAMES, SUBSCRIPT } from "./functions.js";
+
 export const CONSTANTS = {
   Pi: Math.PI,
   ExponentialE: Math.E,
+  GoldenRatio: (1 + Math.sqrt(5)) / 2,
+  EulerGamma: 0.5772156649015329,
+  CatalanConstant: 0.915965594177219,
   PositiveInfinity: Infinity,
   NegativeInfinity: -Infinity,
   Nothing: NaN,
@@ -29,7 +34,8 @@ export const BUILTIN_FUNCS = new Set([
   "Exp", "Ln", "Log", "Lb", "Lg", "Abs", "Floor", "Ceil", "Round", "Sign",
   "Max", "Min", "Mod", "Gamma", "Factorial", "Erf", "Square",
   "$Sum", "$Prod", "$Int", "$Lim", "$Vec", "$Nabla", "D", "Tuple", "List", "Equal", "Less",
-  "LessEqual", "Greater", "GreaterEqual",
+  "LessEqual", "Greater", "GreaterEqual", "Complex", "$Subst",
+  ...FUNCTION_NAMES,
 ]);
 
 export const TRIG = new Set(["Sin", "Cos", "Tan", "Cot", "Sec", "Csc"]);
@@ -89,6 +95,23 @@ export function normalize(a) {
     }
     case "AngleBracket":
       return ["$Vec", ...r.map(normalize)];
+    case "Sequence":
+      // the order-keeping parse (quaternion / octonion modes) leaves (a, b) as a Sequence
+      return r.length === 1 ? normalize(r[0]) : ["Tuple", ...r.map(normalize)];
+    case "Apply": {
+      // f^{(n)}(x): psi^{(n)} is the polygamma function, anything else an n-th derivative
+      const [fn, ...args] = r;
+      if (isArr(fn) && fn[0] === "Derivative" && args.length === 1) {
+        const [, f, n = 1] = fn;
+        if (f === "psi") return ["Polygamma", n, normalize(args[0])];
+        if (typeof f === "string" && Number.isInteger(n) && n >= 1 && n <= 6) {
+          let out = [f, "$apply"];
+          for (let i = 0; i < n; i++) out = ["D", out, "$apply"];
+          return ["$Subst", out, "$apply", normalize(args[0])];
+        }
+      }
+      return [h, ...r.map(normalize)];
+    }
     case "Error":
       return a; // surfaced by findError
     default:
@@ -129,6 +152,9 @@ export function freeSymbols(a, bound = new Set(), out = new Set()) {
   } else if (h === "$Lim") {
     freeSymbols(a[3], bound, out);
     freeSymbols(a[1], new Set([...bound, a[2]]), out);
+  } else if (h === "$Subst") {
+    freeSymbols(a[3], bound, out);
+    freeSymbols(a[1], new Set([...bound, a[2]]), out);
   } else {
     // function-call heads that are symbols (user funcs / implicit products)
     if (isSym(h) && !BUILTIN_FUNCS.has(h) && !(h in CONSTANTS) && !bound.has(h)) out.add(h);
@@ -151,6 +177,11 @@ export function substitute(a, map) {
     delete inner[a[2]];
     return [h, substitute(a[1], inner), a[2], substitute(a[3], map), a[4]];
   }
+  if (h === "$Subst") {
+    const inner = { ...map };
+    delete inner[a[2]];
+    return [h, substitute(a[1], inner), a[2], substitute(a[3], map)];
+  }
   return [h, ...a.slice(1).map((x) => substitute(x, map))];
 }
 
@@ -161,4 +192,14 @@ export const hasHead = (a, names) => {
   return false;
 };
 
-export const CALCULUS = new Set(["D", "$Int", "$Lim", "$Sum", "$Prod", "$Nabla"]);
+export const CALCULUS = new Set(["D", "$Int", "$Lim", "$Sum", "$Prod", "$Nabla", "$Subst"]);
+
+// A subscripted head like "J_0" or "W_nu": the function and its first argument.
+export function splitSubscript(h) {
+  if (typeof h !== "string") return null;
+  const m = /^([A-Za-z]+)_(.+)$/.exec(h);
+  if (!m || !SUBSCRIPT[m[1]]) return null;
+  const sub = m[2];
+  const n = Number(sub);
+  return { fn: SUBSCRIPT[m[1]], arg: Number.isFinite(n) && sub.trim() !== "" ? n : sub };
+}
