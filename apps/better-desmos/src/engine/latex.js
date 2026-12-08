@@ -17,6 +17,12 @@ const FUNC = {
   Artanh: "\\operatorname{artanh}", Arctanh: "\\operatorname{artanh}",
   Sign: "\\operatorname{sign}", Erf: "\\operatorname{erf}", Gamma: "\\Gamma",
   Round: "\\operatorname{round}", Max: "\\max", Min: "\\min",
+  Digamma: "\\psi", Zeta: "\\zeta", LambertW: "W", AiryAi: "\\operatorname{Ai}", AiryBi: "\\operatorname{Bi}",
+};
+// f(n, x) printed as a subscript: J_{n}(x) (parse.js reads these back)
+const SUBFN = {
+  BesselJ: "J", BesselY: "Y", BesselI: "I", BesselK: "K", HermiteH: "H", ChebyshevT: "T", ChebyshevU: "U",
+  LegendreP: "P", Polygamma: "\\psi", PolyLog: "\\operatorname{Li}",
 };
 
 const num = (n) => {
@@ -115,6 +121,7 @@ function p(a) {
     case "$Lim":
       return `\\lim_{${sym(r[1])}\\to ${p(r[2])}}${wrapAdd(r[0])}`;
     default:
+      if (SUBFN[h] && r.length === 2) return `${SUBFN[h]}_{${p(r[0])}}${paren(p(r[1]))}`;
       if (FUNC[h]) return `${FUNC[h]}${paren(r.map(p).join(","))}`;
       return `\\operatorname{${h}}${paren(r.map(p).join(","))}`;
   }

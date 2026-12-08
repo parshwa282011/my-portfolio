@@ -230,7 +230,7 @@ export class GraphCanvas {
         } catch {
           val = "undefined";
         }
-        this.hover = { id: dom.row.id, color: dom.row.color, px, py, x, y, label: `f = ${val}`, free: true };
+        this.hover = { id: dom.row.id, color: dom.row.color, px, py, x, y, label: dom.result.fractal ? val : `f = ${val}`, free: true };
         this.canvas.style.cursor = "crosshair";
         this.schedule();
         return;

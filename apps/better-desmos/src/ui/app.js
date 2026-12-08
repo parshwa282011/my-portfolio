@@ -549,7 +549,11 @@ export function startApp(root) {
     }
     if (res.kind === "domain") {
       st.msg.className = "row-msg note";
-      st.msg.textContent = `${res.defines ? `defines ${res.name}. ` : ""}Domain colouring: hue = phase, dark = 0, bright = ∞, rings every doubling of |f|. Hover the plane to read values.`;
+      st.msg.textContent = res.fractal
+        ? res.fractal === "newton"
+          ? "Newton fractal: each colour is the root that z ← z − f/f′ reaches from that point; darker means slower. Hover to read the root."
+          : "Escape-time fractal: black points never escape; colour shows how fast the rest do. Iterations grow as you zoom in (or give N as the last argument)."
+        : `${res.defines ? `defines ${res.name}. ` : ""}Domain colouring: hue = phase, dark = 0, bright = ∞, rings every doubling of |f|. Hover the plane to read values.`;
     }
     if (res.level) {
       st.rangeBox.hidden = false;
@@ -1371,12 +1375,12 @@ export function startApp(root) {
   const fnSearch = $(".fn-search", fnDialog);
   const EXAMPLES = {
     real: {
-      "2d": ["y=\\zeta\\left(x\\right)", "y=\\Gamma\\left(x\\right)", "y=J_0\\left(x\\right)", "y=\\operatorname{siegelz}\\left(x\\right)", "y=W\\left(x\\right)", "y=\\operatorname{Ai}\\left(x\\right)"],
+      "2d": ["y=\\zeta\\left(x\\right)", "y=\\Gamma\\left(x\\right)", "y=J_0\\left(x\\right)", "y=\\operatorname{siegelz}\\left(x\\right)", "y=W\\left(x\\right)", "y=\\operatorname{Ai}\\left(x\\right)", "\\operatorname{mandelbrot}", "\\operatorname{julia}\\left(-0.8+0.156i\\right)"],
       "3d": ["z=J_0\\left(\\sqrt{x^2+y^2}\\right)", "z=\\operatorname{erf}\\left(x\\right)\\operatorname{erf}\\left(y\\right)"],
       "4d": ["w=\\frac{1}{z}", "x^2+y^2+z^2+w^2=9"],
     },
     complex: {
-      "2d": ["\\zeta\\left(z\\right)", "\\Gamma\\left(z\\right)", "\\frac{z^3-1}{z^2+1}", "w=\\sin\\left(\\frac{1}{z}\\right)", "\\operatorname{kleinj}\\left(z\\right)", "y=\\Gamma\\left(ix\\right)", "\\left|z^2-1\\right|=1", "e^{i\\pi}"],
+      "2d": ["\\zeta\\left(z\\right)", "\\Gamma\\left(z\\right)", "\\frac{z^3-1}{z^2+1}", "w=\\sin\\left(\\frac{1}{z}\\right)", "\\operatorname{kleinj}\\left(z\\right)", "y=\\Gamma\\left(ix\\right)", "\\left|z^2-1\\right|=1", "e^{i\\pi}", "\\operatorname{newton}\\left(z^3-1\\right)"],
       "3d": ["\\Gamma\\left(x+iy\\right)", "\\zeta\\left(x+iy\\right)", "\\frac{1}{\\left(x+iy\\right)^2+1}"],
       "4d": ["w=\\frac{1}{z}", "w=z^2", "w=e^{z}", "w=\\sqrt{z}"],
     },

@@ -104,3 +104,31 @@ describe("analyze with number systems", () => {
     expect(out.results.get("r0").value()).toEqual([0, 0, 0, 2]);
   });
 });
+
+describe("fractals and special derivatives", () => {
+  const run = (latex, numbers = "real", P = {}) =>
+    analyze([{ id: "a", latex }], { mode: "2d", numbers, P }).results.get("a");
+  it("mandelbrot: 0 is inside, 2 + 2i escapes", () => {
+    const r = run("\\operatorname{mandelbrot}");
+    expect(r.kind).toBe("domain");
+    expect(r.hfn(0, 0)[0]).toBe(-1);
+    expect(r.hfn(2, 2)[0]).toBeGreaterThan(0);
+  });
+  it("julia takes a complex constant even in ℝ, and sliders", () => {
+    expect(run("\\operatorname{julia}\\left(-0.8+0.156i\\right)").kind).toBe("domain");
+    const out = analyze([{ id: "a", latex: "\\operatorname{julia}\\left(c\\right)" }], { mode: "2d", P: { c: 0.3 } });
+    expect(out.params.has("c")).toBe(true);
+  });
+  it("newton(z³ − 1) converges to a cube root of unity", () => {
+    const z = run("\\operatorname{newton}\\left(z^3-1\\right)", "complex").hfn(0.9, 0.1);
+    expect(z[0]).toBeCloseTo(1, 9);
+    expect(z[1]).toBeCloseTo(0, 9);
+  });
+  it("derivatives of special functions are exact", () => {
+    const r = run("\\frac{d}{dx}J_0\\left(x\\right)");
+    expect(r.exact).toEqual(["Divide", ["Add", ["BesselJ", -1, "x"], ["Negate", ["BesselJ", 1, "x"]]], 2]);
+    const g = run("y=\\frac{d}{dx}\\Gamma\\left(x\\right)");
+    const G = run("y=\\Gamma\\left(x\\right)");
+    expect(g.fn(2.3)).toBeCloseTo((G.fn(2.3 + 1e-5) - G.fn(2.3 - 1e-5)) / 2e-5, 6);
+  });
+});

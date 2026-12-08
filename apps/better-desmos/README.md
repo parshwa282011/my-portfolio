@@ -91,9 +91,24 @@ Open **ƒ Functions** to search the catalogue and insert a function. It covers:
 
 Subscript forms work: `J_0(x)`, `W_{-1}(x)`, `\psi_1(x)`. Every function takes complex arguments, and lifts to 𝕋, ℍ and 𝕆. In ℝ, a value that is not real is shown as a gap.
 
+Derivatives of most of these functions are exact (`d/dx Γ(x) = Γ(x)ψ(x)`, `d/dx J_0(x) = (J₋₁(x) − J₁(x))/2`). The rest fall back to numeric derivatives.
+
+### Fractals (2D)
+
+A row that is just one of these is drawn as a fractal in any number system:
+
+| Row | Draws |
+|---|---|
+| `mandelbrot`, `mandelbrot(p)`, `mandelbrot(p, N)` | Mandelbrot set (multibrot for p ≠ 2) |
+| `julia(c)`, `julia(c, p)`, `julia(c, p, N)` | Julia set, e.g. `julia(-0.8+0.156i)`. `c` can be a slider |
+| `burningship`, `burningship(N)` | Burning Ship |
+| `newton(f)`, `newton(f, N)` | Newton fractal of any f(z), coloured by the root reached |
+
+Without `N`, the iteration limit grows as you zoom in. Hovering shows the escape time, or the root for `newton`.
+
 ## Planned
 
-Hidden-surface projection of whole hypersurfaces (they are shown as slices for now), fractals, regression and tables.
+Hidden-surface projection of whole hypersurfaces (they are shown as slices for now), regression and tables.
 
 ## Notes
 

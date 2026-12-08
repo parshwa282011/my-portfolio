@@ -273,6 +273,13 @@ export function functionCatalog() {
     if (!groups.has(f.cat)) groups.set(f.cat, []);
     groups.get(f.cat).push(f);
   }
+  // whole-row fractals (2D): drawn by fractal.js, not callable inside expressions
+  groups.set("Fractals (2D rows)", [
+    { name: "mandelbrot", sig: "\\operatorname{mandelbrot}(p,N)", doc: "Mandelbrot set z ← z^p + c (p = 2 if left out; N = iterations)" },
+    { name: "julia", sig: "\\operatorname{julia}(c,p,N)", doc: "Julia set of z ← z^p + c, e.g. julia(−0.8 + 0.156i); c can be a slider" },
+    { name: "burningship", sig: "\\operatorname{burningship}(N)", doc: "Burning Ship fractal" },
+    { name: "newton", sig: "\\operatorname{newton}(f)", doc: "Newton fractal of f(z), coloured by the root reached, e.g. newton(z³ − 1)" },
+  ]);
   return [...groups];
 }
 

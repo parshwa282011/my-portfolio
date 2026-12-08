@@ -10,6 +10,7 @@ import { parseLatex } from "./parse.js";
 import { inline } from "./inline.js";
 import { compileAst, CompileError } from "./codegen.js";
 import { compileAstH } from "./codegenH.js";
+import { buildFractal, fractalHead } from "./fractal.js";
 import { algebra, phaseColor, formatHyper } from "./hyper.js";
 import { expandDerivs, expandNabla, hasNabla } from "./vector.js";
 import { simplify } from "./simplify.js";
@@ -121,6 +122,31 @@ export function analyze(rows, { angle = "rad", P = {}, mode = "2d", numbers = "r
     return { fn, hfn, used, ast: inl };
   };
 
+  // fractals always iterate over ℂ, whatever the number system; z is their own variable
+  const Cx = H && H.id === "complex" ? H : algebra("complex");
+  const ctxZ = { ...ctx, H: Cx, vars: new Map([...vars].filter(([k]) => k !== "z")) };
+  const track = (used, args) => {
+    for (const n of used) {
+      if (!args.includes(n)) {
+        params.add(n);
+        deps.add(n);
+      }
+    }
+  };
+  const fractalTools = {
+    inlineZ: (ast) => inline(ast, ctxZ),
+    evalC(ast) {
+      const { fn, used } = compileAstH(inline(ast, ctxZ), [], P, Cx);
+      track(used, []);
+      return fn;
+    },
+    compileZ(ast) {
+      const { fn, used } = compileAstH(inline(ast, ctxZ), ["z"], P, Cx);
+      track(used, ["z"]);
+      return fn;
+    },
+  };
+
   // ---- pass 2: classify + compile ----
   for (const item of parsed) {
     const { row } = item;
@@ -139,12 +165,14 @@ export function analyze(rows, { angle = "rad", P = {}, mode = "2d", numbers = "r
         item.ast = expandNabla(item.ast, ctx); // ∇f, ∇·F, ∇×F, ∇²f
         item.nabla = true;
       }
+      const fractal = mode === "2d" && !item.def ? fractalHead(item.ast) : null;
       const res =
+        (fractal && classifyFractal(fractal, item, fractalTools)) ||
         (item.def && classifyDef(item, ctx, build, row, mode)) ||
         (H && classifyHyper(item, ctx, build, row, mode)) ||
         (mode === "4d" ? classify4(item, ctx, build, row) : mode === "3d" ? classify3(item, ctx, build, row) : classify(item, ctx, build, row));
       res.deps = [...deps];
-      if (H) res.format = (v) => formatHyper(v, H.id);
+      if (H && !res.fractal) res.format = (v) => formatHyper(v, H.id);
       if (item.nabla) {
         res.calc = true;
         res.exact = item.ast;
@@ -181,6 +209,12 @@ export function hyperCoords(mode, H) {
 }
 
 // ------------------------------------------------------------------ definitions
+function classifyFractal(kind, item, tools) {
+  const args = Array.isArray(item.ast) ? item.ast.slice(1) : [];
+  const { hfn, format } = buildFractal(kind, args, tools);
+  return { id: item.row.id, status: "ok", kind: "domain", fractal: kind, hfn, format };
+}
+
 function classifyDef(item, ctx, build, row, mode) {
   const def = item.def;
   const base = { id: row.id, status: "ok", calc: hasHead(item.ast, CALCULUS) };

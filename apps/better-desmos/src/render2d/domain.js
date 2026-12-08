@@ -10,11 +10,17 @@ const FINE = 1.5; // CSS pixels per sample when refined
 
 function sampleCost(hfn, view) {
   const n = 48;
+  const rgb = [0, 0, 0];
+  const run = hfn.paint ? (x, y) => hfn.paint(x, y, rgb, view.scale) : hfn;
   const t0 = performance.now();
   for (let i = 0; i < n; i++) {
     const x = view.xmin + ((i * 0.618) % 1) * (view.xmax - view.xmin);
     const y = view.ymin + ((i * 0.382) % 1) * (view.ymax - view.ymin);
-    hfn(x, y);
+    try {
+      run(x, y);
+    } catch {
+      /* the cost is what matters */
+    }
   }
   return Math.max(1e-4, (performance.now() - t0) / n);
 }
@@ -35,13 +41,21 @@ function fillRows(hfn, view, cell, im, cols, r0, r1) {
     const y = view.wy((j + 0.5) * cell);
     for (let i = 0; i < cols; i++) {
       const x = view.wx((i + 0.5) * cell);
-      let v;
-      try {
-        v = hfn(x, y);
-      } catch {
-        v = [NaN, NaN];
+      if (hfn.paint) {
+        try {
+          hfn.paint(x, y, rgb, view.scale);
+        } catch {
+          rgb[0] = rgb[1] = rgb[2] = 128;
+        }
+      } else {
+        let v;
+        try {
+          v = hfn(x, y);
+        } catch {
+          v = [NaN, NaN];
+        }
+        phaseColor(v, rgb);
       }
-      phaseColor(v, rgb);
       const k = 4 * (j * cols + i);
       d[k] = rgb[0];
       d[k + 1] = rgb[1];
@@ -95,7 +109,7 @@ export class DomainLayers {
   _refine(id, hfn, view, key) {
     // freeze the view: the live View object keeps changing while we work
     const { cx, cy, scale: sc, w: W, h: Hh } = view;
-    const snap = { wx: (px) => cx + (px - W / 2) / sc, wy: (py) => cy - (py - Hh / 2) / sc };
+    const snap = { scale: sc, wx: (px) => cx + (px - W / 2) / sc, wy: (py) => cy - (py - Hh / 2) / sc };
     const cell = FINE;
     const cols = Math.ceil(W / cell);
     const rows = Math.ceil(Hh / cell);
