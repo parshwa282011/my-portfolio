@@ -1,6 +1,6 @@
 import { AIR, MATERIALS, maybeMatId } from "../chem/materials";
 import { molarMass } from "../chem/formula";
-import { AMBIENT_FRACTION, G, NG, R, airHeatCapacity, ambientGas } from "../chem/gases";
+import { AMBIENT_FRACTION, G, GASES, GAS_MOLAR, NG, R, airHeatCapacity, ambientGas } from "../chem/gases";
 import { COMBUSTION, REACTIONS_BY_PRIMARY, REACTION_BY_ID, REACTIONS, type Reaction } from "../chem/reactions";
 import { BITS, BITS3 } from "../engine/world/constants";
 
@@ -12,6 +12,8 @@ import { BITS, BITS3 } from "../engine/world/constants";
 export interface SimWorld {
   id(x: number, y: number, z: number): number;
   isSplit(x: number, y: number, z: number): boolean;
+  /** The bit grid of a block that has been split, or null. */
+  bits(x: number, y: number, z: number): Uint16Array | null;
   level(x: number, y: number, z: number): number;
   set(x: number, y: number, z: number, id: number, level?: number): void;
   setBits(x: number, y: number, z: number, bits: Uint16Array): void;
@@ -21,7 +23,7 @@ export interface SimWorld {
 }
 
 export interface SimEvent {
-  type: "reaction" | "ignite" | "extinguish" | "melt" | "freeze" | "boil";
+  type: "reaction" | "ignite" | "extinguish" | "melt" | "freeze" | "boil" | "condense";
   id: string;
   x: number;
   y: number;
@@ -55,6 +57,8 @@ export class Cell {
   gas: Float64Array | null = null;
   /** Latent heat stored mid-phase-change (J). */
   latent = 0;
+  /** In a split block, the material that `latent` is melting. */
+  latentMat = -1;
   burning = false;
   /** Fuel left in kg (-1 = not yet lit). */
   fuel = -1;
@@ -65,6 +69,8 @@ export class Cell {
   consumed = 0;
   /** Whether a reaction is possible here, which keeps the cell awake. */
   reacting = false;
+  /** Vapour of substances that aren't tracked gases (metal vapour, bromine), in kg, keyed by the liquid it boiled from. */
+  vapour: Map<number, number> | null = null;
   constructor(public x: number, public y: number, public z: number, mat: number, T: number) {
     this.mat = mat;
     this.T = T;
@@ -89,35 +95,41 @@ for (const m of MATERIALS) {
 const WATER = maybeMatId("water"), BRINE = maybeMatId("brine"), ICE = maybeMatId("ice"), SNOW = maybeMatId("snow");
 const LAVA = maybeMatId("lava"), BASALT = maybeMatId("basalt"), OBSIDIAN = maybeMatId("obsidian");
 
-/** Melting and freezing. `oneWay` means the liquid freezes into something else (molten sand becomes glass). */
-interface Phase { solid: number; liquid: number; T: number; L: number; oneWay?: boolean }
-const PHASES: Phase[] = [];
-const addPhase = (s: string, l: string, oneWay = false) => {
-  const si = maybeMatId(s), li = maybeMatId(l);
-  if (si < 0 || li < 0) return;
-  const sm = MATERIALS[si];
-  const T = s === "sand" || s === "quartz" || s === "flint" ? 1986 : sm.meltingPoint ?? MATERIALS[li].meltingPoint ?? 1000;
-  PHASES.push({ solid: si, liquid: li, T, L: sm.latentFusion ?? 300000, oneWay });
-};
-addPhase("ice", "water");
-addPhase("snow", "water", true);
-addPhase("iron", "molten_iron");
-addPhase("copper", "molten_copper");
-addPhase("tin", "molten_tin");
-addPhase("gold", "molten_gold");
-addPhase("bronze", "molten_bronze");
-addPhase("halite", "molten_salt");
-addPhase("sulfur", "molten_sulfur");
-addPhase("aluminium", "molten_aluminium");
-addPhase("glass", "molten_glass");
-addPhase("sand", "molten_glass", true);
-addPhase("quartz", "molten_glass", true);
-addPhase("flint", "molten_glass", true);
-addPhase("basalt", "lava");
-addPhase("granite", "lava", true);
-addPhase("obsidian", "lava", true);
-const MELT = new Map<number, Phase>(PHASES.map((p) => [p.solid, p]));
-const FREEZE = new Map<number, Phase>(PHASES.filter((p) => !p.oneWay).map((p) => [p.liquid, p]));
+/** Melting and freezing, from each material's liquidForm / solidForm. */
+interface Phase { solid: number; liquid: number; T: number; L: number }
+const MELT = new Map<number, Phase>();
+const FREEZE = new Map<number, Phase>();
+for (const m of MATERIALS) {
+  if (m.state === "solid" && m.liquidForm) {
+    const li = maybeMatId(m.liquidForm);
+    if (li < 0) continue;
+    // Silica melts at 1,713 °C; sand, quartz and flint are all silica.
+    const T = m.key === "sand" || m.key === "quartz" || m.key === "flint" ? 1986 : m.meltingPoint ?? MATERIALS[li].meltingPoint ?? 1000;
+    MELT.set(m.id, { solid: m.id, liquid: li, T, L: m.latentFusion ?? 300000 });
+  }
+  if (m.state === "liquid" && m.solidForm) {
+    const si = maybeMatId(m.solidForm);
+    if (si < 0) continue;
+    const sm = MATERIALS[si];
+    FREEZE.set(m.id, { solid: si, liquid: m.id, T: m.meltingPoint ?? sm.meltingPoint ?? 1000, L: sm.latentFusion ?? m.latentFusion ?? 300000 });
+  }
+}
+
+/**
+ * Boiling, for every liquid with a boiling point except water (handled on
+ * its own, with humidity) and solutions (which boil down by reaction). The
+ * vapour becomes a tracked gas if there is one for it, and otherwise is
+ * kept as vapour in the air until it cools and condenses.
+ * Missing latent heats come from Trouton's rule: ΔS of boiling ≈ 88–100 J/(mol·K).
+ */
+interface Boil { T: number; L: number; gas: number }
+const BOIL = new Map<number, Boil>();
+for (const m of MATERIALS) {
+  if (m.state !== "liquid" || !m.boilingPoint || m.key === "water" || m.category === "solution") continue;
+  const M = m.species ? molarMass(m.species) : 0.1;
+  const gi = m.species ? (GASES as readonly string[]).indexOf(m.species) : -1;
+  BOIL.set(m.id, { T: m.boilingPoint, L: m.latentVaporization ?? (95 * m.boilingPoint) / M, gas: gi });
+}
 
 /** Liquids that flow, and how sluggishly (ticks between moves) and how thin a layer they spread to. */
 const FLOW = new Map<number, { every: number; min: number }>();
@@ -125,6 +137,21 @@ for (const m of MATERIALS) if (m.state === "liquid") FLOW.set(m.id, m.key === "l
 /** Granular solids fall, and slide when piled steeper than 45°. */
 const GRANULAR = new Uint8Array(N);
 for (const m of MATERIALS) if (m.granular) GRANULAR[m.id] = 1;
+
+/** What a split block is made of. Grids are replaced, never edited in place, so the cache is safe. */
+interface Comp { counts: Map<number, number>; rhoCp: number }
+const compCache = new WeakMap<Uint16Array, Comp>();
+function composition(bits: Uint16Array): Comp {
+  let c = compCache.get(bits);
+  if (c) return c;
+  const counts = new Map<number, number>();
+  for (let i = 0; i < BITS3; i++) if (bits[i] !== AIR) counts.set(bits[i], (counts.get(bits[i]) ?? 0) + 1);
+  let rhoCp = 0;
+  for (const [id, n] of counts) rhoCp += (RHO_CP[id] * n) / BITS3;
+  c = { counts, rhoCp: Math.max(rhoCp, 50) };
+  compCache.set(bits, c);
+  return c;
+}
 
 const Tsat = (T: number) => 610.94 * Math.exp((17.625 * (T - 273.15)) / (T - 30.11)); // Magnus formula, Pa
 
@@ -143,15 +170,28 @@ export class Simulation {
 
   // ---------- cell access ----------
 
+  /**
+   * A block's resting temperature: the local climate, except that things
+   * which can't exist at that temperature rest just on their side of the
+   * phase line (ice in a warm place, molten metal just placed).
+   */
   private ambient(x: number, y: number, z: number, id: number) {
-    return this.w.ambientT(x, y, z, id);
+    const T = this.w.ambientT(x, y, z, id);
+    if (id <= 0) return T;
+    const melt = MELT.get(id);
+    if (melt && T >= melt.T) return melt.T - 5;
+    const freeze = FREEZE.get(id);
+    if (freeze && T <= freeze.T) return freeze.T + 20;
+    const boil = BOIL.get(id);
+    if (boil && T >= boil.T) return boil.T - 1;
+    return T;
   }
 
   get(x: number, y: number, z: number): Cell | undefined {
     return this.cells.get(key(x, y, z));
   }
 
-  /** Gets or creates the cell for a block, at its ambient state. Returns null for unloaded or split blocks. */
+  /** Gets or creates the cell for a block, at its ambient state. Returns null for unloaded blocks. A split block is simulated as one cell of its main material. */
   cell(x: number, y: number, z: number): Cell | null {
     const k = key(x, y, z);
     const c = this.cells.get(k);
@@ -160,7 +200,7 @@ export class Simulation {
       if (id !== c.mat) this.resetCell(c, id);
       return c;
     }
-    if (id < 0 || this.w.isSplit(x, y, z)) return null;
+    if (id < 0) return null;
     const n = new Cell(x, y, z, id, this.ambient(x, y, z, id));
     if (STATE[id] === 0) n.gas = ambientGas(n.T);
     this.cells.set(k, n);
@@ -171,12 +211,14 @@ export class Simulation {
   private resetCell(c: Cell, id: number) {
     c.mat = id;
     c.latent = 0;
+    c.latentMat = -1;
     c.burning = false;
     c.fuel = -1;
     c.rxn = null;
     c.progress = 0;
     c.consumed = 0;
     c.gas = id >= 0 && STATE[id] === 0 ? ambientGas(c.T) : null;
+    c.vapour = null;
   }
 
   T(x: number, y: number, z: number): number {
@@ -198,11 +240,15 @@ export class Simulation {
   /** Heat capacity of a block in J/K. */
   private C(c: Cell): number {
     if (STATE[c.mat] === 0) return airHeatCapacity(c.T);
+    const bits = this.w.bits(c.x, c.y, c.z);
+    if (bits) return composition(bits).rhoCp;
     const lvl = STATE[c.mat] === 2 ? Math.max(0.05, this.w.level(c.x, c.y, c.z)) : 1;
     return RHO_CP[c.mat] * lvl;
   }
 
   private mass(c: Cell): number {
+    const bits = this.w.bits(c.x, c.y, c.z);
+    if (bits) return (MATERIALS[c.mat].density * (composition(bits).counts.get(c.mat) ?? 0)) / BITS3;
     const lvl = STATE[c.mat] === 2 ? this.w.level(c.x, c.y, c.z) : 1;
     return MATERIALS[c.mat].density * lvl;
   }
@@ -312,7 +358,7 @@ export class Simulation {
       if (STATE[c.mat] === 0) {
         this.airChemistry(c, dt);
         this.condense(c);
-      } else if (!this.w.isSplit(c.x, c.y, c.z)) {
+      } else {
         this.phase(c);
         if (this.cells.get(key(c.x, c.y, c.z)) !== c) continue;
         const fire = MATERIALS[c.mat].fire;
@@ -341,7 +387,7 @@ export class Simulation {
   }
 
   private maybeSleep(c: Cell) {
-    if (c.burning || c.latent !== 0 || c.reacting || c.progress > 0 || c.consumed > 0) return;
+    if (c.burning || c.latent !== 0 || c.reacting || c.progress > 0 || c.consumed > 0 || c.vapour?.size) return;
     const amb = this.ambient(c.x, c.y, c.z, c.mat);
     // Air settles with a looser tolerance: the open atmosphere is effectively
     // endless, and tracking every hundredth of a degree in it would cost far
@@ -397,7 +443,8 @@ export class Simulation {
       rad = 0.9 * SIGMA * (Ts ** 4 - Tg ** 4) * (sa === 0 ? -1 : 1);
     }
     const Ca = this.C(a);
-    const Cb = b ? this.C(b) : sb === 0 ? airHeatCapacity(Tb) : RHO_CP[bid] * (sb === 2 ? Math.max(0.05, this.w.level(bx, by, bz)) : 1);
+    const bBits = b ? null : this.w.bits(bx, by, bz);
+    const Cb = b ? this.C(b) : sb === 0 ? airHeatCapacity(Tb) : bBits ? composition(bBits).rhoCp : RHO_CP[bid] * (sb === 2 ? Math.max(0.05, this.w.level(bx, by, bz)) : 1);
     let Q = (Gc * dT + rad) * dt;
     // Never move more heat than would bring the pair to equilibrium. This keeps big time steps stable.
     const cap = 0.45 * Math.abs(dT) * ((Ca * Cb) / (Ca + Cb));
@@ -422,11 +469,7 @@ export class Simulation {
     const newTb = Tb + Q / Cb;
     if (!b) {
       // Wake the neighbour only if this changes it noticeably.
-      if (Math.abs(newTb - Tb) < (sb === 0 ? AIR_SLEEP_K * 0.5 : 0.002) && !gasFlow) {
-        a.T -= Q / Ca;
-        return;
-      }
-      if (this.w.isSplit(bx, by, bz)) {
+      if (Math.abs(newTb - Tb) < (sb === 0 ? AIR_SLEEP_K * 0.5 : 0.002) && !gasFlow && !(sb === 0 && a.vapour?.size)) {
         a.T -= Q / Ca;
         return;
       }
@@ -440,6 +483,20 @@ export class Simulation {
         a.gas[i] -= gasFlow[i];
         b.gas[i] = Math.max(0, b.gas[i] + gasFlow[i]);
       }
+    // Vapour drifts with the air, mostly upwards while it's hot.
+    if (sa === 0 && sb === 0 && (a.vapour || b.vapour)) {
+      const f = Math.min(0.4, 0.1 * dt * (dy !== 0 ? 2 : 1));
+      const keys = new Set([...(a.vapour?.keys() ?? []), ...(b.vapour?.keys() ?? [])]);
+      for (const id of keys) {
+        const va = a.vapour?.get(id) ?? 0, vb = b.vapour?.get(id) ?? 0;
+        const move = (va - vb) * f;
+        if (Math.abs(move) < 1e-4) continue;
+        a.vapour ??= new Map();
+        b.vapour ??= new Map();
+        a.vapour.set(id, va - move);
+        b.vapour.set(id, vb + move);
+      }
+    }
   }
 
   private touchesWater(c: Cell): boolean {
@@ -520,7 +577,9 @@ export class Simulation {
       c.burning = false;
       const residue = fire.residue ? maybeMatId(fire.residue) : -1;
       const ashKg = this.mass(c) * (m.key === "coal" ? 0.1 : 0.01);
-      if (residue >= 0) this.placeLayer(c.x, c.y, c.z, residue, ashKg / MATERIALS[residue].density, true);
+      const bits = this.w.bits(c.x, c.y, c.z);
+      if (bits) this.replaceBits(c.x, c.y, c.z, bits, c.mat, AIR);
+      else if (residue >= 0) this.placeLayer(c.x, c.y, c.z, residue, ashKg / MATERIALS[residue].density, true);
       else this.w.set(c.x, c.y, c.z, AIR);
       this.resetCell(c, this.w.id(c.x, c.y, c.z));
       c.T = fire.flameTemp * 0.6;
@@ -564,6 +623,11 @@ export class Simulation {
       }
       return;
     }
+    const splitBits = this.w.bits(c.x, c.y, c.z);
+    if (splitBits) {
+      this.phaseSplit(c, splitBits);
+      return;
+    }
     const melt = MELT.get(c.mat);
     if (melt && (c.T > melt.T || c.latent > 0)) {
       c.latent += (c.T - melt.T) * C;
@@ -572,13 +636,18 @@ export class Simulation {
         c.T = melt.T + c.latent / C;
         c.latent = 0;
       } else if (c.latent >= melt.L * this.mass(c)) {
-        const lvl = Math.min(1, this.mass(c) / MATERIALS[melt.liquid].density);
-        this.w.set(c.x, c.y, c.z, melt.liquid, lvl);
+        const vol = this.mass(c) / MATERIALS[melt.liquid].density;
+        this.w.set(c.x, c.y, c.z, melt.liquid, Math.min(1, vol));
         this.resetCell(c, melt.liquid);
         c.T = melt.T + 0.5;
         this.events.push({ type: "melt", id: MATERIALS[melt.solid].key, x: c.x, y: c.y, z: c.z });
         this.mech.add(key(c.x, c.y, c.z));
       }
+      return;
+    }
+    const boil = BOIL.get(c.mat);
+    if (boil && c.T > boil.T) {
+      this.boilOff(c, boil);
       return;
     }
     const freeze = FREEZE.get(c.mat);
@@ -600,6 +669,114 @@ export class Simulation {
     }
   }
 
+  /** Any liquid other than water past its boiling point: the extra heat turns some of it into vapour. */
+  private boilOff(c: Cell, boil: Boil) {
+    const air = this.airAround(c);
+    const E = (c.T - boil.T) * this.C(c);
+    c.T = boil.T;
+    // With no air to boil into, the pressure would rise; here it just can't boil.
+    if (!air.length) return;
+    const kg = E / boil.L;
+    const dens = MATERIALS[c.mat].density;
+    const lvl = this.w.level(c.x, c.y, c.z) - kg / dens;
+    if (boil.gas >= 0) air[0].gas![boil.gas] += kg / GAS_MOLAR[boil.gas];
+    else {
+      air[0].vapour ??= new Map();
+      air[0].vapour.set(c.mat, (air[0].vapour.get(c.mat) ?? 0) + kg);
+    }
+    if (kg > 0.01) this.boiling.push([c.x, c.y, c.z]);
+    if (lvl <= 0.01) {
+      this.events.push({ type: "boil", id: MATERIALS[c.mat].key, x: c.x, y: c.y, z: c.z });
+      this.w.set(c.x, c.y, c.z, AIR);
+      this.resetCell(c, AIR);
+    } else if (kg > 1e-4) this.w.set(c.x, c.y, c.z, c.mat, Math.min(1, lvl));
+  }
+
+  /** Replaces one material's bits in a split block with another (AIR to remove them). */
+  private replaceBits(x: number, y: number, z: number, bits: Uint16Array, from: number, to: number) {
+    const g = bits.slice();
+    for (let i = 0; i < BITS3; i++) if (g[i] === from) g[i] = to;
+    this.w.setBits(x, y, z, g);
+  }
+
+  /**
+   * A carved block can hold several materials, and each melts at its own
+   * temperature: the one with the lowest melting point goes first while
+   * the block's temperature waits at that point.
+   */
+  private phaseSplit(c: Cell, bits: Uint16Array) {
+    const comp = composition(bits);
+    let mat = c.latentMat;
+    if (mat < 0 || !comp.counts.has(mat)) {
+      mat = -1;
+      c.latent = 0;
+      let best = Infinity;
+      for (const id of comp.counts.keys()) {
+        const m = MELT.get(id);
+        if (m && c.T > m.T && m.T < best) {
+          best = m.T;
+          mat = id;
+        }
+      }
+      if (mat < 0) return;
+    }
+    const melt = MELT.get(mat)!;
+    const C = comp.rhoCp;
+    c.latent += (c.T - melt.T) * C;
+    c.T = melt.T;
+    c.latentMat = mat;
+    if (c.latent <= 0) {
+      c.T = melt.T + c.latent / C;
+      c.latent = 0;
+      c.latentMat = -1;
+      return;
+    }
+    const kg = (MATERIALS[mat].density * comp.counts.get(mat)!) / BITS3;
+    const need = melt.L * kg;
+    if (c.latent < need) return;
+    const extra = c.latent - need;
+    if (!this.meltOut(c, bits, mat, melt.liquid, kg / MATERIALS[melt.liquid].density)) {
+      c.latent = need; // nowhere for the liquid to go yet
+      return;
+    }
+    this.events.push({ type: "melt", id: MATERIALS[mat].key, x: c.x, y: c.y, z: c.z });
+    c.T = melt.T + extra / Math.max(1, this.C(c));
+    c.latent = 0;
+    c.latentMat = -1;
+  }
+
+  /** Melts one material out of a split block. Returns false if there's nowhere for the liquid to go. */
+  private meltOut(c: Cell, bits: Uint16Array, mat: number, liquid: number, vol: number): boolean {
+    const comp = composition(bits);
+    const others = [...comp.counts.keys()].some((id) => id !== mat);
+    const T = c.T;
+    if (!others) {
+      this.w.set(c.x, c.y, c.z, liquid, Math.min(1, vol));
+    } else {
+      let target: [number, number, number] | null = null;
+      for (const [dx, dy, dz] of [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]] as const) {
+        const x = c.x + dx, y = c.y + dy, z = c.z + dz;
+        const id = this.w.id(x, y, z);
+        if (this.w.isSplit(x, y, z)) continue;
+        if (id === AIR || (id === liquid && this.w.level(x, y, z) + vol <= 1.001)) {
+          target = [x, y, z];
+          break;
+        }
+      }
+      if (!target) return false;
+      const [x, y, z] = target;
+      const have = this.w.id(x, y, z) === liquid ? this.w.level(x, y, z) : 0;
+      this.w.set(x, y, z, liquid, Math.min(1, have + vol));
+      const t = this.cell(x, y, z);
+      if (t) t.T = T + 0.5;
+      this.mech.add(key(x, y, z));
+      this.replaceBits(c.x, c.y, c.z, bits, mat, AIR);
+    }
+    this.resetCell(c, this.w.id(c.x, c.y, c.z));
+    c.T = T;
+    return true;
+  }
+
   /** Fills the bottom `fraction` of a block with a material, as bits. Below 1/16 it leaves a single thin layer; above ~95% it fills the block. */
   private placeLayer(x: number, y: number, z: number, id: number, fraction: number, thinOk: boolean) {
     if (fraction >= 0.95) {
@@ -613,8 +790,38 @@ export class Simulation {
     this.w.setBits(x, y, z, bits);
   }
 
+  /**
+   * Vapour of other substances condenses once the air cools below their
+   * boiling point. It settles as a liquid or a fine solid layer, or is lost
+   * as dust if there's too little to see.
+   */
+  private condenseVapour(c: Cell) {
+    if (!c.vapour?.size) return;
+    for (const [id, kg] of c.vapour) {
+      const boil = BOIL.get(id);
+      if (!boil || c.T >= boil.T - 1) continue;
+      c.vapour.delete(id);
+      const freeze = FREEZE.get(id);
+      const form = freeze && c.T < freeze.T ? freeze.solid : id;
+      const frac = kg / MATERIALS[form].density;
+      if (frac * BITS3 < 1) continue; // less than one bit: fine dust
+      // The latent heat goes into the condensate, which forms at its condensation point.
+      const T = Math.max(c.T, (freeze ? Math.min(freeze.T, boil.T) : boil.T) - 1);
+      this.events.push({ type: "condense", id: MATERIALS[form].key, x: c.x, y: c.y, z: c.z });
+      if (STATE[form] === 2) this.w.set(c.x, c.y, c.z, form, Math.min(1, frac));
+      else this.placeLayer(c.x, c.y, c.z, form, frac, false);
+      this.resetCell(c, this.w.id(c.x, c.y, c.z));
+      c.T = T;
+      this.mech.add(key(c.x, c.y, c.z));
+      return;
+    }
+    if (!c.vapour.size) c.vapour = null;
+  }
+
   /** Water vapour beyond what the air can hold at its temperature condenses into liquid. */
   private condense(c: Cell) {
+    if (!c.gas) return;
+    this.condenseVapour(c);
     if (!c.gas) return;
     const max = Tsat(c.T) / (R * c.T); // mol per m³ at saturation
     const excess = c.gas[G.H2O] - max * 1.02;
@@ -729,10 +936,13 @@ export class Simulation {
       if (c.progress >= 0.999) {
         const productKg = (blockMol / r.n) * r.m * (r.becomesId >= 0 ? MOLAR[r.becomesId] : 0);
         const T = c.T;
-        if (r.becomesId < 0) this.w.set(c.x, c.y, c.z, AIR);
+        const bits = this.w.bits(c.x, c.y, c.z);
+        // A carved block keeps its shape: its bits of this material change into the product.
+        if (bits) this.replaceBits(c.x, c.y, c.z, bits, c.mat, r.becomesId >= 0 && STATE[r.becomesId] === 1 ? r.becomesId : AIR);
+        else if (r.becomesId < 0) this.w.set(c.x, c.y, c.z, AIR);
         else if (STATE[r.becomesId] === 2) this.w.set(c.x, c.y, c.z, r.becomesId, Math.min(1, productKg / MATERIALS[r.becomesId].density));
         else this.placeLayer(c.x, c.y, c.z, r.becomesId, productKg / MATERIALS[r.becomesId].density, true);
-        if (r.residueId >= 0 && this.w.id(c.x, c.y + 1, c.z) === AIR) {
+        if (!bits && r.residueId >= 0 && this.w.id(c.x, c.y + 1, c.z) === AIR) {
           const kg = (blockMol / r.n) * (r.residue?.n ?? 1) * MOLAR[r.residueId];
           this.placeLayer(c.x, c.y + 1, c.z, r.residueId, kg / MATERIALS[r.residueId].density, true);
         }
@@ -809,6 +1019,15 @@ export class Simulation {
     }
   }
 
+  /** Moves `amount` of liquid into a block that holds `have` of it, mixing the heat it carries. */
+  private pour(sx: number, sy: number, sz: number, tx: number, ty: number, tz: number, id: number, have: number, amount: number) {
+    const Ts = this.T(sx, sy, sz);
+    const Tt = have > 0 ? this.T(tx, ty, tz) : Ts;
+    this.w.set(tx, ty, tz, id, have + amount);
+    const c = this.cell(tx, ty, tz);
+    if (c) c.T = (have * Tt + amount * Ts) / (have + amount);
+  }
+
   private passable(id: number) {
     return id === AIR || (id >= 0 && STATE[id] !== 1);
   }
@@ -862,7 +1081,7 @@ export class Simulation {
       const lb = this.w.level(x, y - 1, z);
       if (lb < 1) {
         const t = Math.min(L, 1 - lb);
-        this.w.set(x, y - 1, z, id, lb + t);
+        this.pour(x, y, z, x, y - 1, z, id, lb, t);
         L -= t;
         this.mech.add(key(x, y - 1, z));
       }
@@ -884,7 +1103,7 @@ export class Simulation {
         const share = Math.min((L - ln) / (targets.length + 1), L - min);
         if (share < 0.004) continue;
         L -= share;
-        this.w.set(nx, y, nz, id, ln + share);
+        this.pour(x, y, z, nx, y, nz, id, ln, share);
         this.mech.add(key(nx, y, nz));
       }
     }
@@ -911,15 +1130,26 @@ export class Simulation {
     for (const c of this.cells.values()) if (STATE[c.mat] !== 0 && (c.T >= minT || c.burning)) yield c;
   }
 
-  serialize(): [number, number, number[] | null, number, number, boolean, string | null, number, number][] {
-    return [...this.cells.entries()].map(([k, c]) => [k, c.T, c.gas ? [...c.gas] : null, c.latent, c.fuel, c.burning, c.rxn, c.progress, c.consumed]);
+  serialize(): [number, number, number[] | null, number, number, boolean, string | null, number, number, [number, number][]?][] {
+    return [...this.cells.entries()].map(([k, c]) => {
+      const row: [number, number, number[] | null, number, number, boolean, string | null, number, number, [number, number][]?] = [
+        k, c.T, c.gas ? [...c.gas] : null, c.latent, c.fuel, c.burning, c.rxn, c.progress, c.consumed,
+      ];
+      if (c.vapour?.size) row.push([...c.vapour]);
+      return row;
+    });
   }
 
   load(data: ReturnType<Simulation["serialize"]>) {
-    for (const [k, T, gas, latent, fuel, burning, rxn, progress, consumed] of data) {
+    for (const [k, T, gas, latent, fuel, burning, rxn, progress, consumed, vapour] of data) {
       const [x, y, z] = unkey(k);
       const c = new Cell(x, y, z, -2, T);
-      c.gas = gas ? Float64Array.from(gas) : null;
+      if (gas) {
+        // Saves from before a gas was added: fill the new ones with ambient air.
+        const amb = ambientGas(T);
+        c.gas = Float64Array.from({ length: NG }, (_, i) => gas[i] ?? amb[i]);
+      }
+      if (vapour?.length) c.vapour = new Map(vapour);
       Object.assign(c, { latent, fuel, burning, rxn, progress, consumed });
       this.cells.set(k, c);
     }

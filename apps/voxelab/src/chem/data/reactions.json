@@ -623,5 +623,145 @@
   "dH": -296.8,
   "minT": 0,
   "explain": "Sulfur burns with a pale blue flame and makes choking sulfur dioxide. In the air, SO₂ becomes acid rain."
+ },
+ {
+  "id": "sodium_water",
+  "name": "Sodium in water",
+  "kind": "contact",
+  "equation": "2 Na + 2 H₂O → 2 NaOH + H₂",
+  "primary": "sodium",
+  "alsoPrimary": [
+   "molten_sodium"
+  ],
+  "n": 2,
+  "becomes": "sodium_hydroxide",
+  "m": 2,
+  "partners": [
+   "water",
+   "brine",
+   "lye"
+  ],
+  "pn": 2,
+  "partnerBecomes": null,
+  "gasOut": {
+   "H2": 1
+  },
+  "dH": -279.6,
+  "A": 1,
+  "Ea": 11,
+  "minT": 250,
+  "explain": "Sodium gives up its outer electron to water so easily that the reaction is violent. It makes caustic soda and hydrogen gas, and so much heat that the sodium melts and the hydrogen can catch fire."
+ },
+ {
+  "id": "potassium_water",
+  "name": "Potassium in water",
+  "kind": "contact",
+  "equation": "2 K + 2 H₂O → 2 KOH + H₂",
+  "primary": "potassium",
+  "alsoPrimary": [
+   "molten_potassium"
+  ],
+  "n": 2,
+  "becomes": "potassium_hydroxide",
+  "m": 2,
+  "partners": [
+   "water",
+   "brine",
+   "lye"
+  ],
+  "pn": 2,
+  "partnerBecomes": null,
+  "gasOut": {
+   "H2": 1
+  },
+  "dH": -277.8,
+  "A": 3,
+  "Ea": 11,
+  "minT": 250,
+  "explain": "Potassium's outer electron is further from the nucleus than sodium's, so it reacts even faster. The hydrogen usually ignites with a lilac flame."
+ },
+ {
+  "id": "calcium_water",
+  "name": "Calcium in water",
+  "kind": "contact",
+  "equation": "Ca + 2 H₂O → Ca(OH)₂ + H₂",
+  "primary": "calcium",
+  "n": 1,
+  "becomes": "slaked_lime",
+  "m": 1,
+  "partners": [
+   "water",
+   "brine"
+  ],
+  "pn": 2,
+  "partnerBecomes": null,
+  "gasOut": {
+   "H2": 1
+  },
+  "dH": -413.6,
+  "A": 0.05,
+  "Ea": 15,
+  "minT": 250,
+  "explain": "Calcium fizzes steadily in water, giving off hydrogen and leaving cloudy slaked lime."
+ },
+ {
+  "id": "caustic_dissolving",
+  "name": "Dissolving caustic soda",
+  "kind": "contact",
+  "equation": "NaOH + 5 H₂O → NaOH(aq) (lye)",
+  "primary": "water",
+  "n": 5,
+  "becomes": "lye",
+  "m": 1,
+  "partners": [
+   "sodium_hydroxide"
+  ],
+  "pn": 1,
+  "partnerBecomes": null,
+  "dH": -44.5,
+  "A": 0.02,
+  "Ea": 0,
+  "minT": 260,
+  "explain": "Caustic soda dissolves with a lot of heat (44.5 kJ per mole), so a strong solution can get hot enough to spit and boil."
+ },
+ {
+  "id": "lye_evaporation",
+  "name": "Boiling down lye",
+  "kind": "thermal",
+  "equation": "NaOH(aq) → NaOH + 5 H₂O(g)",
+  "primary": "lye",
+  "n": 1,
+  "becomes": "sodium_hydroxide",
+  "m": 1,
+  "gasOut": {
+   "H2O": 5
+  },
+  "dH": 225.7,
+  "A": 0.003,
+  "Ea": 0,
+  "minT": 390,
+  "explain": "Boiling drives the water off as steam and leaves solid caustic soda behind."
+ },
+ {
+  "id": "hydrogen_burning",
+  "name": "Hydrogen burning",
+  "kind": "air",
+  "equation": "2 H₂ + O₂ → 2 H₂O",
+  "primary": "air",
+  "n": 0,
+  "becomes": "air",
+  "m": 0,
+  "gasIn": {
+   "H2": 2,
+   "O2": 1
+  },
+  "gasOut": {
+   "H2O": 2
+  },
+  "dH": -483.6,
+  "A": 10000000.0,
+  "Ea": 100,
+  "minT": 800,
+  "explain": "Hydrogen burns with an almost invisible flame, and its only product is water. Mixed with air in the right amounts it explodes."
  }
 ]

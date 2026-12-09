@@ -25,7 +25,7 @@ A browser voxel world where every block is a real material. It is meant to grow 
 - **Damage.** You take damage from falls (above 7 m/s), drowning (45 s of breath), lava and suffocation.
 - **Movement.** You can walk up steps of up to 56 cm.
 
-## v0.3 (this version): heat, fire, air and chemistry
+## v0.3: heat, fire, air and chemistry
 The simulation is in `src/sim/sim.ts`. It only tracks blocks whose state differs from their surroundings, so a quiet world costs nothing. It runs at a fixed 20 steps per second.
 - **Heat.** Every block has its real thermal mass (density × heat capacity). Heat moves by conduction (harmonic mean of the conductivities), by convection, by radiation (σT⁴) and by hot air rising. Each exchange is capped at the equilibrium amount, so large time steps stay stable.
 - **Phase changes with real latent heat.** Ice melts, water boils off a little at a time, and steam condenses again (Magnus formula). Metals, salt, sulfur and glass melt. Sand and ash melt into glass. Lava next to water freezes into obsidian.
@@ -56,6 +56,19 @@ The simulation is in `src/sim/sim.ts`. It only tracks blocks whose state differs
   | `T` | Speed up heat and chemistry ×1, ×10, ×100 or ×1000 |
 
 - **Discovery journal (`J`).** Every reaction you see happen near you is recorded with its equation and an explanation.
+
+## v0.4 (this version): every element, and proper phase changes
+- **The periodic table.** `src/chem/data/elements.json` holds all 118 elements with real data: atomic mass, density, melting and boiling points, heat capacity and conductivity.
+  - Every element that exists in bulk as a solid or liquid at room temperature is a block (73 of them), picked from a periodic table in the creative picker.
+  - The others are shown greyed out, with the reason: a gas at room temperature, or too radioactive or too rare ever to make a block of.
+- **Phases come from the data.** Every element gets its other phase automatically (molten tungsten, frozen mercury, liquid gallium), with latent heats from Richards' and Trouton's rules when no measured value is given. Silicon, germanium, gallium and bismuth expand when they freeze, like water.
+- **Boiling for every liquid.** Any liquid past its boiling point turns into vapour.
+  - Vapour that matches a tracked gas joins the air.
+  - Other vapour (metal vapour, bromine) drifts with the air and condenses back into liquid or solid when it cools: that's distillation.
+  - Metal vapour is poisonous to breathe.
+- **Carved blocks are simulated.** A carved block heats, burns, reacts and melts like any other. Each material in it melts at its own temperature, and the liquid runs out into the space next to it.
+- **Flowing liquids carry their heat** with them, so a poured molten metal stays molten until it actually cools.
+- **New reactions.** Sodium, potassium and calcium in water make hydrogen and caustic soda. Hydrogen burns. Caustic soda dissolves into lye, and lye boils back down to caustic soda.
 
 ## Develop
 ```sh

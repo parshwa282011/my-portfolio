@@ -155,6 +155,10 @@ export class Game {
         return typeof b === "number" ? b : dominant(b);
       },
       isSplit: (x, y, z) => typeof this.world.getBlock(x, y, z) !== "number",
+      bits: (x, y, z) => {
+        const b = this.world.getBlock(x, y, z);
+        return typeof b === "number" ? null : b;
+      },
       level: (x, y, z) => this.world.getLevel(x, y, z),
       set: (x, y, z, id, level = 1) => void this.world.simSet(x, y, z, id, level),
       setBits: (x, y, z, bits) => void this.world.simSetBits(x, y, z, bits),
@@ -444,6 +448,17 @@ export class Game {
     }
     if (co > 800) this.damage(((co - 800) / 1000) * 0.15 * dt, `died of carbon monoxide poisoning (${co.toFixed(0)} ppm)`);
     if (co2 > 0.05) this.damage((co2 - 0.05) * 40 * dt, `died of carbon dioxide poisoning (${(co2 * 100).toFixed(1)} % CO₂)`);
+    // Metal and halogen vapours are poisonous to breathe (mercury, zinc fume, bromine…).
+    const vap = this.sim.get(ex, ey, ez)?.vapour;
+    if (vap?.size) {
+      let g = 0;
+      let worst = "";
+      for (const [id, kg] of vap) {
+        g += kg * 1000;
+        worst = MATERIALS[id].name.toLowerCase().replace(/^(molten|liquid) /, "");
+      }
+      if (g > 1) this.damage(Math.min(20, g * 0.05) * dt, `breathed ${worst} vapour`);
+    }
     if (airT > 333) this.damage(((airT - 333) / 20) * dt, `burned by ${kelvinToC(airT)} air`);
     // Standing on something hot (lava is handled separately).
     const fx = Math.floor(p.box.x), fy = Math.floor(p.box.y - 0.05), fz = Math.floor(p.box.z);
@@ -484,7 +499,11 @@ export class Game {
       this.airInfoTimer = 0.25;
       const [ex, ey, ez] = this.player.eye.map(Math.floor);
       const f = this.sim.gasFractions(ex, ey, ez);
-      this.hud.setAirInfo(this.sim.T(ex, ey, ez), f[G.O2], f[G.CO2], f[G.CO]);
+      const vap = this.sim.get(ex, ey, ez)?.vapour;
+      const fumes = vap?.size
+        ? [...vap].filter(([, kg]) => kg > 0.001).map(([id, kg]) => `${MATERIALS[id].name.replace(/^(Molten|Liquid) /, "")} vapour ${(kg * 1000).toFixed(0)} g/m³`)
+        : [];
+      this.hud.setAirInfo(this.sim.T(ex, ey, ez), f[G.O2], f[G.CO2], f[G.CO], f[G.H2], fumes);
     }
   }
 
@@ -666,10 +685,6 @@ export class Game {
   private simRows(x: number, y: number, z: number): [string, string][] {
     const rows: [string, string][] = [];
     const c = this.sim.get(x, y, z);
-    if (this.world.getBlock(x, y, z) instanceof Uint16Array) {
-      rows.push(["Temperature", `${kelvinToC(this.sim.T(x, y, z))} (carved blocks aren't heated yet)`]);
-      return rows;
-    }
     rows.push(["Temperature", kelvinToC(this.sim.T(x, y, z))]);
     const lvl = this.world.getLevel(x, y, z);
     if (lvl < 0.999) rows.push(["Fill", `${Math.round(lvl * 100)} %`]);
@@ -690,7 +705,6 @@ export class Game {
     if (!heat && !cool && !light) return;
     if (!pr || pr.id <= 0) return;
     const x = pr.x >> 4, y = pr.y >> 4, z = pr.z >> 4;
-    if (this.world.getBlock(x, y, z) instanceof Uint16Array) return this.toast("Carved blocks aren't simulated yet. Aim at a whole block.");
     const name = MATERIALS[pr.id].name.toLowerCase();
     if (light) {
       if (!this.sim.flammable(pr.id)) this.toast(`${MATERIALS[pr.id].name} doesn't burn. Try wood, leaves, coal, charcoal or sulfur, or heat it with G.`);

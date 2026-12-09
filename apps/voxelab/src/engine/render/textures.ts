@@ -162,7 +162,15 @@ function leaves(x: number, y: number, base: RGB) {
   return px(shade(base, 0.75 + n * 0.5));
 }
 
-const fallback = (m: Material): Painter => (m.category.includes("rock") ? speckled([["#000000", 0.08]]) : grainy(0.1));
+const liquid: Painter = (x, y, _f, _r, base) => px(shade(base, 0.88 + vnoise(x, y, 4, 11) * 0.18 + (h2(x, y, 3) > 0.96 ? 0.15 : 0)));
+const fallback = (m: Material): Painter => {
+  if (m.category.includes("rock")) return speckled([["#000000", 0.08]]);
+  if (m.state === "liquid") return liquid;
+  const el = m.element;
+  if (el && /metal|lanthanide|actinide/.test(el.category)) return metal;
+  if (el) return crystal("#ffffff");
+  return grainy(0.1);
+};
 
 /**
  * Builds every material's textures procedurally: 16×16 RGBA, three faces

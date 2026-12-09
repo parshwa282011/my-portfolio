@@ -1,8 +1,9 @@
-/** Standard atomic weights (g/mol) for the elements the game uses. */
-export const ATOMIC_MASS: Record<string, number> = {
-  H: 1.008, C: 12.011, N: 14.007, O: 15.999, Na: 22.99, Mg: 24.305, Al: 26.982, Si: 28.085, S: 32.06, Cl: 35.45,
-  K: 39.098, Ca: 40.078, Fe: 55.845, Cu: 63.546, Sn: 118.71, Au: 196.97, Ar: 39.948,
-};
+import elements from "./data/elements.json";
+
+/** Standard atomic weights (g/mol) of all 118 elements, from the periodic table data. */
+export const ATOMIC_MASS: Record<string, number> = Object.fromEntries(
+  (elements as { symbol: string; mass: number }[]).map((e) => [e.symbol, e.mass]),
+);
 
 /** Parses an ASCII formula such as "Cu2CO5H2" or "CaO2H2" into atom counts. Parentheses are supported: "Ca(OH)2". */
 export function parseFormula(f: string): Map<string, number> {

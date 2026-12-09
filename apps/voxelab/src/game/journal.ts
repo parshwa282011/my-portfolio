@@ -64,7 +64,21 @@ export function describeEvent(e: SimEvent): Omit<JournalEntry, "at"> | null {
         title: `${name(e.id)} solidifies`,
         text: `The liquid gave up its latent heat and set solid as ${name(e.id).toLowerCase()}.`,
       };
+    case "condense":
+      return {
+        key: `condense:${e.id}`,
+        title: `${name(e.id)} condenses`,
+        text: `Vapour cooled below its boiling point and condensed back into ${name(e.id).toLowerCase()}. Distillation and zinc smelting both work this way: boil a substance off, then collect it somewhere cooler.`,
+      };
     case "boil":
+      if (e.id !== "water") {
+        const m = MATERIALS[maybeMatId(e.id)];
+        return {
+          key: `boil:${e.id}`,
+          title: `${name(e.id).replace(/^(Molten|Liquid) /, "")} boils`,
+          text: `It boils at ${m?.boilingPoint ? kelvinToC(m.boilingPoint) : "high temperature"}. The vapour drifts away in the hot air and condenses wherever it cools.`,
+        };
+      }
       return {
         key: "boil:water",
         title: "Water boils",

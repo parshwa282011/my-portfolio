@@ -1,4 +1,4 @@
-import { MATERIALS, kelvinToC, type Material } from "../chem/materials";
+import { ELEMENTS, MATERIALS, kelvinToC, type Element, type Material } from "../chem/materials";
 import type { JournalEntry } from "../game/journal";
 import { CARRY_COMFORT, CARRY_MAX, formatKg, itemName, type Inventory, type Item } from "../game/items";
 import { TEX, buildTextureArray } from "../engine/render/textures";
@@ -69,14 +69,17 @@ export class Hud {
   }
 
   /** The air at your head: temperature and the gases that matter for breathing. */
-  setAirInfo(T: number, o2: number, co2: number, co: number) {
+  setAirInfo(T: number, o2: number, co2: number, co: number, h2 = 0, fumes: string[] = []) {
     const el = $("airinfo");
     const ppm = co * 1e6;
-    const bad = o2 < 0.16 || ppm > 800 || co2 > 0.05 || T > 333;
+    const bad = o2 < 0.16 || ppm > 800 || co2 > 0.05 || T > 333 || fumes.length > 0;
     el.classList.toggle("bad", bad);
     el.innerHTML =
       `<b>${kelvinToC(T)}</b> · O₂ ${(o2 * 100).toFixed(1)} % · CO₂ ${co2 < 0.01 ? (co2 * 1e6).toFixed(0) + " ppm" : (co2 * 100).toFixed(1) + " %"}` +
-      (ppm >= 1 ? ` · CO ${ppm.toFixed(0)} ppm` : "");
+      (ppm >= 1 ? ` · CO ${ppm.toFixed(0)} ppm` : "") +
+      // Hydrogen explodes in air between 4 % and 75 %.
+      (h2 > 0.001 ? ` · H₂ ${(h2 * 100).toFixed(1)} %${h2 > 0.04 ? " (explosive)" : ""}` : "") +
+      fumes.map((f) => ` · ${f}`).join("");
   }
 
   discovery(title: string, count: number) {
@@ -136,6 +139,7 @@ export class Hud {
       ${workLine}
       ${live.length ? `<table class="live">${live.map(([k, v]) => row(k, v)).join("")}</table>` : ""}
       <table>
+        ${m.element ? row("Element", `${m.element.Z} · ${m.element.symbol} · ${m.element.mass} g/mol · ${m.element.category}`) : ""}
         ${row("Type", m.category)}
         ${row("Density", `${m.density.toLocaleString()} kg/m³ · ${formatKg(m.density / 4096)} per bit`)}
         ${row("Mohs hardness", m.mohs || null)}
@@ -195,9 +199,11 @@ function describe(it: Item): string {
 export function buildPicker(onPick: (id: number) => void) {
   const grid = $("picker-grid");
   grid.innerHTML = "";
+  grid.appendChild(periodicTable(onPick));
   const cats = new Map<string, Material[]>();
   for (const m of MATERIALS) {
-    if (m.id === 0) continue;
+    // Elements are picked from the periodic table above.
+    if (m.id === 0 || m.category === "element") continue;
     if (!cats.has(m.category)) cats.set(m.category, []);
     cats.get(m.category)!.push(m);
   }
@@ -216,4 +222,69 @@ export function buildPicker(onPick: (id: number) => void) {
     }
     grid.appendChild(row);
   }
+}
+
+/** Row and column (1-based) of an element in the standard 18-column table, with the f-block in rows 9–10. */
+function tablePos(Z: number): [number, number] {
+  if (Z === 1) return [1, 1];
+  if (Z === 2) return [1, 18];
+  const block = (start: number, row: number) => {
+    const i = Z - start;
+    return i < 2 ? [row, i + 1] : [row, i + 11];
+  };
+  if (Z <= 10) return block(3, 2) as [number, number];
+  if (Z <= 18) return block(11, 3) as [number, number];
+  if (Z <= 36) return [4, Z - 18];
+  if (Z <= 54) return [5, Z - 36];
+  if (Z <= 56) return [6, Z - 54];
+  if (Z <= 71) return [9, Z - 57 + 3];
+  if (Z <= 86) return [6, Z - 72 + 4];
+  if (Z <= 88) return [7, Z - 86];
+  if (Z <= 103) return [10, Z - 89 + 3];
+  return [7, Z - 104 + 4];
+}
+
+const CAT_CLASS = (e: Element) => e.category.replace(/[^a-z]+/g, "-");
+
+function elementMaterial(e: Element): Material | undefined {
+  return MATERIALS.find((m) => m.element?.symbol === e.symbol && !m.key.startsWith("molten_") && !m.key.startsWith("frozen_"));
+}
+
+/** The periodic table: click an element that exists in bulk to put a block of it in your hand. */
+function periodicTable(onPick: (id: number) => void): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "ptable";
+  const h = document.createElement("h3");
+  h.textContent = "Elements";
+  const t = document.createElement("div");
+  t.className = "ptable-grid";
+  for (const e of ELEMENTS) {
+    const [r, c] = tablePos(e.Z);
+    const m = elementMaterial(e);
+    const b = document.createElement("button");
+    b.className = `el ${CAT_CLASS(e)}${m ? "" : " none"}`;
+    b.style.gridRow = String(r);
+    b.style.gridColumn = String(c);
+    b.innerHTML = `<small>${e.Z}</small><b>${e.symbol}</b>`;
+    const props = [
+      e.meltingPoint ? `melts ${kelvinToC(e.meltingPoint)}` : "",
+      e.boilingPoint ? `boils ${kelvinToC(e.boilingPoint)}` : "",
+      e.density ? `${e.density.toLocaleString()} kg/m³` : "",
+    ].filter(Boolean).join(", ");
+    b.title = `${e.name} (${e.symbol}), ${e.mass} g/mol · ${e.category}${props ? `\n${props}` : ""}${m ? "" : `\n${e.why ?? ""}`}`;
+    if (m) b.onclick = () => onPick(m.id);
+    else b.disabled = true;
+    t.appendChild(b);
+  }
+  // Markers for where the lanthanides and actinides belong.
+  for (const [r, label] of [[6, "57–71"], [7, "89–103"]] as const) {
+    const d = document.createElement("div");
+    d.className = "el gap";
+    d.style.gridRow = String(r);
+    d.style.gridColumn = "3";
+    d.textContent = label;
+    t.appendChild(d);
+  }
+  wrap.append(h, t);
+  return wrap;
 }

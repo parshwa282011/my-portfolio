@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AIR, MATERIALS, matId } from "../src/chem/materials";
+import { AIR, ELEMENTS, MATERIALS, matId } from "../src/chem/materials";
+import { ATOMIC_MASS } from "../src/chem/formula";
 import { G } from "../src/chem/gases";
 import { REACTIONS, atomBalance } from "../src/chem/reactions";
 import { molarMass } from "../src/chem/formula";
@@ -11,21 +12,25 @@ const floor = (w: { set: (x: number, y: number, z: number, id: number) => void }
 };
 
 class TestWorld implements SimWorld {
-  blocks = new Map<string, { id: number; level: number }>();
+  blocks = new Map<string, { id: number; level: number; bits?: Uint16Array }>();
   seaLevel = -100;
   constructor(public fill = AIR, public amb = 293) {}
   id(x: number, y: number, z: number) {
     if (y < 0) return matId("granite");
-    return this.blocks.get(`${x},${y},${z}`)?.id ?? this.fill;
+    const b = this.blocks.get(`${x},${y},${z}`);
+    if (!b) return this.fill;
+    if (!b.bits) return b.id;
+    const n = new Map<number, number>();
+    for (const v of b.bits) if (v) n.set(v, (n.get(v) ?? 0) + 1);
+    return [...n].sort((p, q) => q[1] - p[1])[0]?.[0] ?? AIR;
   }
-  isSplit() { return false; }
+  isSplit(x: number, y: number, z: number) { return !!this.blocks.get(`${x},${y},${z}`)?.bits; }
+  bits(x: number, y: number, z: number) { return this.blocks.get(`${x},${y},${z}`)?.bits ?? null; }
   level(x: number, y: number, z: number) { return this.blocks.get(`${x},${y},${z}`)?.level ?? 1; }
   set(x: number, y: number, z: number, id: number, level = 1) { this.blocks.set(`${x},${y},${z}`, { id, level }); }
   setBits(x: number, y: number, z: number, bits: Uint16Array) {
-    // Tests keep it simple: the block becomes its main material.
-    let n = 0;
-    for (const b of bits) if (b) n++;
-    this.set(x, y, z, n ? bits.find((b) => b !== 0)! : AIR);
+    if (bits.every((b) => b === bits[0])) this.set(x, y, z, bits[0]);
+    else this.blocks.set(`${x},${y},${z}`, { id: AIR, level: 1, bits });
   }
   ambientT() { return this.amb; }
 }
@@ -184,5 +189,98 @@ describe("mechanics", () => {
     for (const [k, b] of w.blocks) if (b.id === matId("water")) { total += b.level; wet++; void k; }
     expect(wet).toBeGreaterThan(3);
     expect(total).toBeCloseTo(1, 1);
+  });
+});
+
+describe("elements and phases", () => {
+  it("has the whole periodic table, and a block for every element that exists in bulk", () => {
+    expect(ELEMENTS.length).toBe(118);
+    expect(ELEMENTS.map((e) => e.Z)).toEqual(Array.from({ length: 118 }, (_, i) => i + 1));
+    for (const e of ELEMENTS) {
+      expect(ATOMIC_MASS[e.symbol]).toBeGreaterThan(0);
+      if (e.bulk && e.phase !== "gas") expect(MATERIALS.some((m) => m.element?.symbol === e.symbol && m.state === e.phase), e.name).toBe(true);
+    }
+  });
+  it("pairs every melting solid with its liquid, both ways", () => {
+    for (const m of MATERIALS) {
+      if (m.liquidForm) {
+        const l = MATERIALS[matId(m.liquidForm)];
+        expect(l.state, m.key).toBe("liquid");
+        if (!m.oneWay) expect(l.solidForm, m.key).toBe(m.key);
+      }
+      if (m.solidForm) expect(MATERIALS[matId(m.solidForm)].liquidForm, m.key).toBe(m.key);
+    }
+  });
+  it("melts a carved block: the ice runs out as water and the stone stays", () => {
+    const w = new TestWorld(AIR, 293);
+    floor(w, 4);
+    const bits = new Uint16Array(4096);
+    for (let i = 0; i < 4096; i++) bits[i] = i < 2048 ? matId("granite") : matId("ice");
+    w.setBits(0, 5, 0, bits);
+    const sim = new Simulation(w);
+    // Half a cubic metre of ice takes hours to melt in room-temperature air, so give it the heat directly.
+    sim.cell(0, 5, 0)!.T = 600;
+    run(sim, 1);
+    expect(w.bits(0, 5, 0)?.includes(matId("ice")) ?? false).toBe(false);
+    expect(w.bits(0, 5, 0)?.includes(matId("granite"))).toBe(true);
+    let water = 0;
+    for (const [, b] of w.blocks) if (b.id === matId("water")) water += b.level;
+    expect(water).toBeGreaterThan(0.4);
+  });
+  it("freezes mercury when it's cold enough, and melts it again", () => {
+    const w = new TestWorld(matId("granite"), 293);
+    w.set(0, 5, 0, matId("mercury"));
+    const sim = new Simulation(w);
+    sim.cell(0, 5, 0)!.T = 150;
+    sim.tick(0.05);
+    expect(w.id(0, 5, 0)).toBe(matId("frozen_mercury"));
+    sim.cell(0, 5, 0)!.T = 400; // enough heat to warm it back up and melt it
+    sim.tick(0.05);
+    expect(w.id(0, 5, 0)).toBe(matId("mercury"));
+  });
+  it("boils molten zinc into vapour, which condenses back into zinc as it cools", () => {
+    const w = new TestWorld(AIR, 293);
+    floor(w, 4);
+    w.set(0, 5, 0, matId("molten_zinc"));
+    const sim = new Simulation(w);
+    sim.cell(0, 5, 0)!.T = 1600;
+    sim.tick(0.05);
+    const vap = [...sim.cells.values()].reduce((s, c) => s + (c.vapour?.get(matId("molten_zinc")) ?? 0), 0);
+    expect(vap).toBeGreaterThan(1);
+    expect(w.level(0, 5, 0)).toBeLessThan(1);
+    sim.speed = 1000;
+    run(sim, 30);
+    expect(sim.events.some((e) => e.type === "condense")).toBe(true);
+  });
+  it("sodium in water makes hydrogen, caustic soda and a lot of heat", () => {
+    const w = new TestWorld(matId("granite"), 293);
+    w.set(0, 5, 0, matId("sodium"));
+    w.set(1, 5, 0, matId("water"));
+    w.set(0, 6, 0, AIR);
+    w.set(1, 6, 0, AIR);
+    const sim = new Simulation(w);
+    sim.wake(0, 5, 0);
+    run(sim, 5);
+    expect(sim.T(0, 5, 0)).toBeGreaterThan(320);
+    // Hydrogen was made: it's in the air, or already burning.
+    const h2 = [...sim.cells.values()].reduce((s, c) => s + (c.gas?.[G.H2] ?? 0), 0);
+    expect(h2 > 1 || sim.events.some((e) => e.id === "hydrogen_burning")).toBe(true);
+    expect(sim.events.some((e) => e.id === "sodium_water")).toBe(true);
+  });
+  it("keeps a carved limestone shape when it calcines", () => {
+    const w = new TestWorld(AIR, 293);
+    floor(w, 4);
+    const bits = new Uint16Array(4096);
+    for (let i = 0; i < 1024; i++) bits[i] = matId("limestone");
+    w.setBits(0, 5, 0, bits);
+    const sim = new Simulation(w);
+    sim.cell(0, 5, 0)!.T = 1300;
+    sim.speed = 100;
+    for (let i = 0; i < 400 && w.bits(0, 5, 0)?.includes(matId("limestone")); i++) {
+      sim.cell(0, 5, 0)!.T = Math.max(sim.T(0, 5, 0), 1300);
+      sim.tick(0.05);
+    }
+    const b = w.bits(0, 5, 0)!;
+    expect(b.filter((v) => v === matId("quicklime")).length).toBe(1024);
   });
 });

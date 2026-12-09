@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { matId } from "../../chem/materials";
+import { MATERIALS } from "../../chem/materials";
 import { meshBits, type MeshBuffers } from "../mesh/mesher";
 import { buildTextureArray, TEX } from "./textures";
 import { Effects } from "./effects";
@@ -16,9 +16,9 @@ export function makeVoxelMaterial(tex: THREE.DataArrayTexture, translucent: bool
   const mat = new THREE.MeshLambertMaterial(
     translucent ? { transparent: true, depthWrite: false, side: THREE.DoubleSide } : {},
   );
-  const lava = matId("lava") * 3;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTex = { value: tex };
+    shader.uniforms.uEmis = { value: emissiveMask() };
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float layer;\nflat varying float vLayer;\nvarying vec3 vObjPos;\nvarying vec3 vONrm;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLayer = layer;\nvObjPos = position;\nvONrm = normal;");
@@ -27,6 +27,7 @@ export function makeVoxelMaterial(tex: THREE.DataArrayTexture, translucent: bool
         "#include <common>",
         `#include <common>
 uniform highp sampler2DArray uTex;
+uniform sampler2D uEmis;
 flat varying float vLayer;
 varying vec3 vObjPos;
 varying vec3 vONrm;
@@ -46,10 +47,21 @@ vec4 voxelTexel;`,
       .replace(
         "#include <emissivemap_fragment>",
         `#include <emissivemap_fragment>
-if (vLayer >= ${lava.toFixed(1)} && vLayer < ${(lava + 3).toFixed(1)}) totalEmissiveRadiance += voxelTexel.rgb * 0.95;`,
+totalEmissiveRadiance += voxelTexel.rgb * 0.95 * texelFetch(uEmis, ivec2(int(vLayer + 0.5) / 3, 0), 0).r;`,
       );
   };
   return mat;
+}
+
+/** One texel per material: 1 for materials that glow by themselves (lava, molten metals). */
+let emisTex: THREE.DataTexture | null = null;
+function emissiveMask(): THREE.DataTexture {
+  if (emisTex) return emisTex;
+  const data = new Uint8Array(MATERIALS.length * 4);
+  for (const m of MATERIALS) if (m.emissive) data.fill(255, m.id * 4, m.id * 4 + 4);
+  emisTex = new THREE.DataTexture(data, MATERIALS.length, 1);
+  emisTex.needsUpdate = true;
+  return emisTex;
 }
 
 export function makeTextureArray(): THREE.DataArrayTexture {

@@ -112,3 +112,23 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 #journal-list .eq { font-family: ui-monospace, monospace; font-size: 13px; color: #ffd59a; margin-bottom: 6px; }
 #journal-list p { margin: 0; font-size: 13px; line-height: 1.45; color: #c8d3dc; }
 #journal-list .empty { color: #9fb3c4; }
+
+/* Periodic table (creative picker) */
+.ptable-grid { display: grid; grid-template-columns: repeat(18, minmax(0, 1fr)); grid-template-rows: repeat(7, 34px) 10px repeat(2, 34px); gap: 2px; margin-bottom: 14px; }
+.ptable .el { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 3px; color: #10151b; cursor: pointer; font: inherit; line-height: 1; }
+.ptable .el small { font-size: 8px; opacity: 0.7; }
+.ptable .el b { font-size: 12px; }
+.ptable .el:hover:not(:disabled) { outline: 2px solid #fff; }
+.ptable .el.none { opacity: 0.35; cursor: not-allowed; }
+.ptable .el.gap { background: none; color: #8a99a8; font-size: 8px; cursor: default; }
+.ptable .alkali-metal { background: #f2a68a; }
+.ptable .alkaline-earth-metal { background: #f5cf8a; }
+.ptable .transition-metal { background: #c3cbd6; }
+.ptable .post-transition-metal { background: #a9c7c2; }
+.ptable .metalloid { background: #c9d98e; }
+.ptable .nonmetal { background: #9fd3a0; }
+.ptable .halogen { background: #e9e48a; }
+.ptable .noble-gas { background: #a9d4f0; }
+.ptable .lanthanide { background: #e3b6d6; }
+.ptable .actinide { background: #d6a7bd; }
+.ptable .unknown { background: #b9b9b9; }
