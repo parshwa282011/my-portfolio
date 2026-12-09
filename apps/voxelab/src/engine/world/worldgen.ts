@@ -1,6 +1,6 @@
 import { createNoise2D, createNoise3D } from "simplex-noise";
 import { matId } from "../../chem/materials";
-import { CS, CS3, SEA_LEVEL, WORLD_H, vidx } from "./constants";
+import { BITS, BITS3, CS, CS3, SEA_LEVEL, WORLD_H, bidx, vidx } from "./constants";
 
 const M = {
   air: 0,
@@ -30,7 +30,14 @@ const M = {
   lava: matId("lava"),
   halite: matId("halite"),
   sulfur: matId("sulfur"),
+  flint: matId("flint"),
 };
+
+export interface GenResult {
+  data: Uint16Array;
+  /** Blocks that start out split into bits (loose sticks and pebbles), by voxel index. */
+  detail: Map<number, Uint16Array>;
+}
 
 export type Biome = "ocean" | "beach" | "plains" | "forest" | "desert" | "taiga" | "tundra" | "mountains";
 
@@ -164,6 +171,8 @@ export class WorldGen {
     // Evaporite (rock salt) lenses.
     if (n3[7](x / 70, y / 8, z / 70) > 0.78) return M.halite;
     const pick = layer % 3;
+    // Flint forms as nodules inside limestone.
+    if (pick === 0 && hash2(this.seed, x * 7 + y * 131, z * 3 - y * 17) < 0.012) return M.flint;
     return pick === 0 ? M.limestone : pick === 1 ? M.shale : M.sandstone;
   }
 
@@ -176,7 +185,7 @@ export class WorldGen {
   }
 
   /** Fills one 32³ chunk. Deterministic for a given seed and position. */
-  generate(cx: number, cy: number, cz: number): Uint16Array {
+  generate(cx: number, cy: number, cz: number): GenResult {
     const out = new Uint16Array(CS3);
     const ox = cx * CS, oy = cy * CS, oz = cz * CS;
 
@@ -207,7 +216,58 @@ export class WorldGen {
     }
 
     this.placeTrees(out, cols, W, R, ox, oy, oz);
-    return out;
+    const detail = new Map<number, Uint16Array>();
+    this.placeLoosePieces(out, detail, cols, W, R, ox, oy, oz);
+    return { data: out, detail };
+  }
+
+  /**
+   * Scatters loose sticks and pebbles on the ground. They are the first
+   * things a survival player can pick up, so they're the start of every tool.
+   */
+  private placeLoosePieces(out: Uint16Array, detail: Map<number, Uint16Array>, cols: Column[], W: number, R: number, ox: number, oy: number, oz: number) {
+    for (let z = 0; z < CS; z++)
+      for (let x = 0; x < CS; x++) {
+        const c = cols[x + R + (z + R) * W];
+        if (c.height < SEA_LEVEL) continue;
+        const y = c.height + 1 - oy;
+        if (y < 1 || y >= CS) continue;
+        const wx = ox + x, wz = oz + z;
+        const h = hash2(this.seed ^ 0x5bd1e995, wx, wz);
+        const ground = out[vidx(x, y - 1, z)];
+        if (out[vidx(x, y, z)] !== M.air || ground === M.air || ground === M.water) continue;
+        const stickP = c.biome === "forest" ? 0.012 : c.biome === "taiga" ? 0.01 : c.biome === "plains" ? 0.003 : 0;
+        const pebbleP = c.biome === "ocean" ? 0 : 0.006;
+        let bits: Uint16Array | null = null;
+        const r = (k: number) => hash2(this.seed + k, wx, wz);
+        if (h < stickP) {
+          bits = new Uint16Array(BITS3);
+          const wood = c.biome === "taiga" ? M.spruceLog : M.oakLog;
+          // A fallen branch: 6.25 cm thick and 50–90 cm long, sometimes a thicker bough.
+          const len = 8 + Math.floor(r(1) * 7), thick = r(2) < 0.8 ? 1 : 2;
+          const alongX = r(3) < 0.5, start = Math.floor((BITS - len) * r(4));
+          const off = 3 + Math.floor(r(5) * 9);
+          for (let i = 0; i < len; i++)
+            for (let t = 0; t < thick; t++)
+              bits[alongX ? bidx(start + i, 0, off + t) : bidx(off + t, 0, start + i)] = wood;
+        } else if (h < stickP + pebbleP) {
+          const roll = r(6);
+          let mat = roll < 0.4 ? M.flint : roll < 0.7 ? M.granite : roll < 0.85 ? M.basalt : M.limestone;
+          if (mat === ground) mat = M.flint === ground ? M.granite : M.flint;
+          bits = new Uint16Array(BITS3);
+          // A cobble 2–3 bits across (12–19 cm). Flint sometimes lies as a thin natural flake.
+          const flake = mat === M.flint && r(7) < 0.5;
+          const sx = 2 + Math.floor(r(8) * 2), sz = flake ? 1 : 2 + Math.floor(r(9) * 2), sy = flake ? 1 : 1 + Math.floor(r(10) * 2);
+          const ox = 2 + Math.floor(r(11) * 10), oz = 2 + Math.floor(r(12) * 10);
+          for (let by = 0; by < sy; by++)
+            for (let bz = 0; bz < sz; bz++)
+              for (let bx = 0; bx < sx; bx++) {
+                const corner = (bx === 0 || bx === sx - 1) && (bz === 0 || bz === sz - 1) && by === sy - 1 && sy > 1;
+                if (!corner) bits[bidx(ox + bx, by, oz + bz)] = mat;
+              }
+        }
+        if (bits) detail.set(vidx(x, y, z), bits);
+      }
   }
 
   private placeTrees(out: Uint16Array, cols: Column[], W: number, R: number, ox: number, oy: number, oz: number) {

@@ -1,14 +1,18 @@
 import { AIR, matId } from "../../chem/materials";
 import type { MeshBuffers } from "../mesh/mesher";
+import { packDetail, unpackDetail } from "../detailPack";
 import { WorkerPool } from "../workerPool";
-import { CHUNKS_Y, CS, P, WORLD_H, chunkKey, vidx } from "./constants";
+import { BITS3, CHUNKS_Y, CS, DETAIL, P, WORLD_H, bidx, chunkKey, vidx } from "./constants";
 
 export interface Chunk {
   cx: number;
   cy: number;
   cz: number;
   key: string;
+  /** Material per block. A split block holds AIR here, and its truth is in `detail`. */
   data: Uint16Array;
+  /** Bit grids (16³) for blocks that have been broken into pieces, by voxel index. */
+  detail: Map<number, Uint16Array>;
   /** Increases on every change, so meshes from old data can be dropped. */
   version: number;
   meshedVersion: number;
@@ -20,7 +24,14 @@ export interface MeshSink {
   removeChunkMesh(key: string): void;
 }
 
+/** A player edit: either a whole material, or a bit grid (shared with the live chunk, so it stays current). */
+export type Edit = number | Uint16Array;
+
+/** What a block query returns: -1 if not loaded, a material ID, or a bit grid. */
+export type BlockState = number | Uint16Array;
+
 const FLOOR_ID = matId("basalt");
+const NEIGHBOURS = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]];
 
 /**
  * Owns the voxel data on the main thread. It streams chunks in and out
@@ -30,40 +41,73 @@ const FLOOR_ID = matId("basalt");
 export class World {
   readonly chunks = new Map<string, Chunk>();
   private requested = new Set<string>();
-  /** Player edits per chunk (voxel index → material), applied over generated terrain. */
-  readonly edits = new Map<string, Map<number, number>>();
+  readonly edits = new Map<string, Map<number, Edit>>();
   readonly pool: WorkerPool;
   renderDistance = 6;
   private center = { cx: 0, cz: 0 };
   private unloadTimer = 0;
+  // A one-entry cache: physics asks about the same chunk many times in a row.
+  private lc = { cx: NaN, cy: NaN, cz: NaN, chunk: undefined as Chunk | undefined };
 
   constructor(readonly seed: number, private sink: MeshSink) {
     this.pool = new WorkerPool(seed);
   }
 
-  getVoxel(x: number, y: number, z: number): number {
+  private chunkAt(cx: number, cy: number, cz: number): Chunk | undefined {
+    const l = this.lc;
+    if (l.cx === cx && l.cy === cy && l.cz === cz) return l.chunk;
+    const c = this.chunks.get(chunkKey(cx, cy, cz));
+    l.cx = cx; l.cy = cy; l.cz = cz; l.chunk = c;
+    return c;
+  }
+
+  /** The block at a position: a material, a bit grid, or -1 if not loaded. */
+  getBlock(x: number, y: number, z: number): BlockState {
     if (y < 0) return FLOOR_ID;
     if (y >= WORLD_H) return AIR;
     const cx = Math.floor(x / CS), cy = Math.floor(y / CS), cz = Math.floor(z / CS);
-    const c = this.chunks.get(chunkKey(cx, cy, cz));
-    if (!c) return -1; // not loaded yet
-    return c.data[vidx(x - cx * CS, y - cy * CS, z - cz * CS)];
+    const c = this.chunkAt(cx, cy, cz);
+    if (!c) return -1;
+    const i = vidx(x - cx * CS, y - cy * CS, z - cz * CS);
+    return c.detail.get(i) ?? c.data[i];
   }
 
-  /** Sets a voxel and re-meshes it and any chunk whose border it touches. Returns false if the chunk isn't loaded. */
+  /** A block's material, or the most common material in it if it is split into bits. */
+  getVoxel(x: number, y: number, z: number): number {
+    const b = this.getBlock(x, y, z);
+    return typeof b === "number" ? b : dominant(b);
+  }
+
+  /** The material at a bit position (16 per metre). */
+  getBit(bx: number, by: number, bz: number): number {
+    const b = this.getBlock(bx >> 4, by >> 4, bz >> 4);
+    if (typeof b === "number") return b;
+    return b[bidx(bx & 15, by & 15, bz & 15)];
+  }
+
+  /** Replaces a whole block. Returns false if its chunk isn't loaded. */
   setVoxel(x: number, y: number, z: number, id: number): boolean {
+    return this.write(x, y, z, id);
+  }
+
+  private write(x: number, y: number, z: number, v: Edit): boolean {
     if (y < 1 || y >= WORLD_H) return false;
     const cx = Math.floor(x / CS), cy = Math.floor(y / CS), cz = Math.floor(z / CS);
-    const c = this.chunks.get(chunkKey(cx, cy, cz));
+    const c = this.chunkAt(cx, cy, cz);
     if (!c) return false;
     const lx = x - cx * CS, ly = y - cy * CS, lz = z - cz * CS;
     const i = vidx(lx, ly, lz);
-    if (c.data[i] === id) return true;
-    c.data[i] = id;
+    if (typeof v === "number") {
+      c.detail.delete(i);
+      c.data[i] = v;
+    } else {
+      c.data[i] = AIR;
+      c.detail.set(i, v);
+    }
     c.version++;
     let e = this.edits.get(c.key);
     if (!e) this.edits.set(c.key, (e = new Map()));
-    e.set(i, id);
+    e.set(i, v);
     const touch = (dx: number, dy: number, dz: number) => {
       const n = this.chunks.get(chunkKey(cx + dx, cy + dy, cz + dz));
       if (n) n.version++;
@@ -77,11 +121,46 @@ export class World {
     return true;
   }
 
-  loadEdits(saved: [string, [number, number][]][]) {
+  /** Writes a bit grid, collapsing it back to a whole block if every bit is the same. */
+  setBits(x: number, y: number, z: number, bits: Uint16Array): boolean {
+    const first = bits[0];
+    let uniform = true;
+    for (let i = 1; i < BITS3; i++) if (bits[i] !== first) { uniform = false; break; }
+    return this.write(x, y, z, uniform ? first : bits);
+  }
+
+  /**
+   * Fills an axis-aligned cube of bits with `id` (AIR removes). `size` must
+   * divide 16, and the cube is snapped to a multiple of `size`, so it always
+   * stays inside one block. Returns how many bits of each material it
+   * replaced, or null if the block isn't loaded or can't be edited.
+   */
+  fillCube(bx: number, by: number, bz: number, size: number, id: number, onlyInto?: (old: number) => boolean): Map<number, number> | null {
+    const sx = bx - (((bx % size) + size) % size), sy = by - (((by % size) + size) % size), sz = bz - (((bz % size) + size) % size);
+    const X = sx >> 4, Y = sy >> 4, Z = sz >> 4;
+    if (Y < 1 || Y >= WORLD_H) return null;
+    const cur = this.getBlock(X, Y, Z);
+    if (cur === -1) return null;
+    const bits = typeof cur === "number" ? new Uint16Array(BITS3).fill(cur) : cur.slice();
+    const changed = new Map<number, number>();
+    for (let y = sy & 15; y < (sy & 15) + size; y++)
+      for (let z = sz & 15; z < (sz & 15) + size; z++)
+        for (let x = sx & 15; x < (sx & 15) + size; x++) {
+          const i = bidx(x, y, z);
+          const old = bits[i];
+          if (old === id || (onlyInto && !onlyInto(old))) continue;
+          changed.set(old, (changed.get(old) ?? 0) + 1);
+          bits[i] = id;
+        }
+    if (changed.size) this.setBits(X, Y, Z, bits);
+    return changed;
+  }
+
+  loadEdits(saved: [string, [number, Edit][]][]) {
     for (const [key, list] of saved) this.edits.set(key, new Map(list));
   }
 
-  serializeEdits(): [string, [number, number][]][] {
+  serializeEdits(): [string, [number, Edit][]][] {
     return [...this.edits].map(([k, m]) => [k, [...m]]);
   }
 
@@ -95,9 +174,12 @@ export class World {
   }
 
   get stats() {
-    let meshed = 0;
-    for (const c of this.chunks.values()) if (c.meshedVersion >= 0) meshed++;
-    return { loaded: this.chunks.size, meshed, pending: this.requested.size, busy: this.pool.busy };
+    let meshed = 0, split = 0;
+    for (const c of this.chunks.values()) {
+      if (c.meshedVersion >= 0) meshed++;
+      split += c.detail.size;
+    }
+    return { loaded: this.chunks.size, meshed, split, pending: this.requested.size, busy: this.pool.busy };
   }
 
   /** Called every frame. Keeps the work queues full without blocking. */
@@ -150,6 +232,7 @@ export class World {
           this.sink.removeChunkMesh(c.key);
         }
       }
+      this.lc.cx = NaN;
     }
   }
 
@@ -167,14 +250,25 @@ export class World {
       const dx = cx - this.center.cx, dz = cz - this.center.cz;
       const R = this.renderDistance + 2;
       if (dx * dx + dz * dz > R * R) return; // the player has moved away
+      const detail = unpackDetail(r.detail);
       const e = this.edits.get(key);
-      if (e) for (const [i, id] of e) r.data[i] = id;
-      this.chunks.set(key, { cx, cy, cz, key, data: r.data, version: 0, meshedVersion: -1, meshing: false });
+      if (e)
+        for (const [i, v] of e) {
+          if (typeof v === "number") {
+            r.data[i] = v;
+            detail.delete(i);
+          } else {
+            r.data[i] = AIR;
+            detail.set(i, v);
+          }
+        }
+      this.chunks.set(key, { cx, cy, cz, key, data: r.data, detail, version: 0, meshedVersion: -1, meshing: false });
+      this.lc.cx = NaN;
     });
   }
 
   private neighboursReady(c: Chunk): boolean {
-    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]]) {
+    for (const [dx, dy, dz] of NEIGHBOURS) {
       const ny = c.cy + dy;
       if (ny < 0 || ny >= CHUNKS_Y) continue;
       if (!this.chunks.has(chunkKey(c.cx + dx, ny, c.cz + dz))) return false;
@@ -182,44 +276,60 @@ export class World {
     return true;
   }
 
-  /** Builds the 34³ padded array the mesher needs: this chunk plus one layer from each face neighbour. */
-  buildPadded(c: Chunk): Uint16Array {
+  /**
+   * Builds the mesher input: the 34³ padded block array (this chunk plus one
+   * layer from each face neighbour, with split blocks marked DETAIL) and the
+   * bit grids of every split block in it.
+   */
+  buildPadded(c: Chunk): { vox: Uint16Array; detail: Map<number, Uint16Array> } {
     const out = new Uint16Array(P * P * P);
-    const src = c.data;
+    const detail = new Map<number, Uint16Array>();
+    const pi = (x: number, y: number, z: number) => x + 1 + P * (z + 1) + P * P * (y + 1);
     for (let y = 0; y < CS; y++)
       for (let z = 0; z < CS; z++) {
         const so = (z << 5) + (y << 10);
-        const po = 1 + P * (z + 1) + P * P * (y + 1);
-        out.set(src.subarray(so, so + CS), po);
+        out.set(c.data.subarray(so, so + CS), pi(0, y, z));
       }
-    const get = (dx: number, dy: number, dz: number) => {
+    for (const [i, bits] of c.detail) {
+      const p = pi(i & 31, i >> 10, (i >> 5) & 31);
+      out[p] = DETAIL;
+      detail.set(p, bits);
+    }
+    const nb = (dx: number, dy: number, dz: number) => {
       const ny = c.cy + dy;
       if (ny < 0) return "floor" as const;
       if (ny >= CHUNKS_Y) return null;
-      return this.chunks.get(chunkKey(c.cx + dx, ny, c.cz + dz))?.data ?? null;
+      return this.chunks.get(chunkKey(c.cx + dx, ny, c.cz + dz)) ?? null;
     };
-    const put = (x: number, y: number, z: number, id: number) => {
-      out[x + 1 + P * (z + 1) + P * P * (y + 1)] = id;
+    const copy = (n: Chunk, sx: number, sy: number, sz: number, px: number, py: number, pz: number) => {
+      const si = vidx(sx, sy, sz);
+      const p = pi(px, py, pz);
+      const d = n.detail.get(si);
+      if (d) {
+        out[p] = DETAIL;
+        detail.set(p, d);
+      } else out[p] = n.data[si];
     };
-    const nx0 = get(-1, 0, 0), nx1 = get(1, 0, 0), nz0 = get(0, 0, -1), nz1 = get(0, 0, 1);
-    const ny0 = get(0, -1, 0), ny1 = get(0, 1, 0);
+    const nx0 = nb(-1, 0, 0), nx1 = nb(1, 0, 0), nz0 = nb(0, 0, -1), nz1 = nb(0, 0, 1);
+    const ny0 = nb(0, -1, 0), ny1 = nb(0, 1, 0);
     for (let a = 0; a < CS; a++)
       for (let b = 0; b < CS; b++) {
-        if (nx0 && nx0 !== "floor") put(-1, a, b, nx0[vidx(CS - 1, a, b)]);
-        if (nx1 && nx1 !== "floor") put(CS, a, b, nx1[vidx(0, a, b)]);
-        if (nz0 && nz0 !== "floor") put(b, a, -1, nz0[vidx(b, a, CS - 1)]);
-        if (nz1 && nz1 !== "floor") put(b, a, CS, nz1[vidx(b, a, 0)]);
-        if (ny0 === "floor") put(a, -1, b, FLOOR_ID);
-        else if (ny0) put(a, -1, b, ny0[vidx(a, CS - 1, b)]);
-        if (ny1 && ny1 !== "floor") put(a, CS, b, ny1[vidx(a, 0, b)]);
+        if (nx0 && nx0 !== "floor") copy(nx0, CS - 1, a, b, -1, a, b);
+        if (nx1 && nx1 !== "floor") copy(nx1, 0, a, b, CS, a, b);
+        if (nz0 && nz0 !== "floor") copy(nz0, b, a, CS - 1, b, a, -1);
+        if (nz1 && nz1 !== "floor") copy(nz1, b, a, 0, b, a, CS);
+        if (ny0 === "floor") out[pi(a, -1, b)] = FLOOR_ID;
+        else if (ny0) copy(ny0, a, CS - 1, b, a, -1, b);
+        if (ny1 && ny1 !== "floor") copy(ny1, a, 0, b, a, CS, b);
       }
-    return out;
+    return { vox: out, detail };
   }
 
   private meshChunk(c: Chunk) {
     c.meshing = true;
     const version = c.version;
-    this.pool.mesh(this.buildPadded(c)).then((r) => {
+    const { vox, detail } = this.buildPadded(c);
+    this.pool.mesh(vox, packDetail(detail)).then((r) => {
       c.meshing = false;
       if (this.chunks.get(c.key) !== c) return; // unloaded in the meantime
       c.meshedVersion = version;
@@ -231,3 +341,13 @@ export class World {
     this.pool.dispose();
   }
 }
+
+/** The most common non-air material in a bit grid (AIR if it is empty). */
+export function dominant(bits: Uint16Array): number {
+  const counts = new Map<number, number>();
+  for (let i = 0; i < BITS3; i++) if (bits[i] !== AIR) counts.set(bits[i], (counts.get(bits[i]) ?? 0) + 1);
+  let best = AIR, n = 0;
+  for (const [id, c] of counts) if (c > n) { best = id; n = c; }
+  return best;
+}
+

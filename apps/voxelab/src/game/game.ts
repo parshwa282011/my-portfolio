@@ -1,29 +1,41 @@
 import { AIR, LIQUID, MATERIALS, SOLID, matId } from "../chem/materials";
-import { overlapsVoxel } from "../engine/physics/collide";
+import { overlapsCube, type SolidQuery } from "../engine/physics/collide";
 import { raycast, type RayHit } from "../engine/physics/raycast";
 import { Renderer } from "../engine/render/renderer";
-import { SEA_LEVEL } from "../engine/world/constants";
+import { BITS, BITS3, SEA_LEVEL, bidx } from "../engine/world/constants";
 import { WorldGen } from "../engine/world/worldgen";
 import { World } from "../engine/world/world";
 import { Hud } from "../ui/hud";
 import { Input } from "./input";
+import {
+  Inventory, bitsMassKg, extractPiece, formatKg, itemName, makePiece, pieceSize, workRate, workTime,
+  type Item, type ToolInfo,
+} from "./items";
 import { Player } from "./player";
 import { writeSave, type SaveData } from "./save";
 
-const REACH = 6;
+const REACH = 5;
 /** A full day/night cycle lasts 20 real minutes. */
 const DAY_SECONDS = 20 * 60;
+const BRUSHES = [1, 2, 4, 8, 16];
+const MAX_HEALTH = 100;
+/** Breath-hold time for a healthy adult who isn't trained for it. */
+const MAX_BREATH = 45;
 
-export const DEFAULT_HOTBAR = ["granite", "dirt", "sand", "oak_log", "glass", "water", "limestone", "coal", "iron"].map(matId);
+export const DEFAULT_HOTBAR = ["granite", "dirt", "sand", "oak_log", "glass", "water", "limestone", "flint", "iron"].map(matId);
+
+export type Mode = "creative" | "survival";
 
 export interface GameOptions {
   seed: number;
   seedText: string;
+  mode: Mode;
   save?: SaveData;
   renderDistance: number;
   autoRenderDistance: boolean;
   bench?: boolean;
   onPauseChange: (paused: boolean) => void;
+  onDeath: (cause: string) => void;
   onBenchDone?: (result: string) => void;
 }
 
@@ -33,21 +45,27 @@ export class Game {
   readonly player = new Player();
   readonly input: Input;
   readonly hud = new Hud();
+  readonly inventory = new Inventory();
   private gen: WorldGen;
-  mode: "creative" | "survival" = "creative";
-  hotbar = [...DEFAULT_HOTBAR];
+  mode: Mode;
   selected = 0;
+  brush = 16;
+  health = MAX_HEALTH;
+  breath = MAX_BREATH;
+  dead = false;
   time = 0.3;
   paused = true;
+  private spawn: [number, number, number] = [0, 100, 0];
   private spawned = false;
+  private sinceDamage = 0;
   private target: RayHit | null = null;
-  private breakProgress = 0;
-  private breakKey = "";
+  private work = { key: "", progress: 0, seconds: 0, removed: new Map<number, number>(), reason: "" as string | undefined };
   private breakCooldown = 0;
   private lastFrame = performance.now();
-  private clock = 0;
   private running = true;
   private saveTimer = 0;
+  private walkPhase = 0;
+  private lastToast = "";
   maxRenderDistance: number;
   autoRenderDistance: boolean;
   private fpsWindow = { frames: 0, time: 0, maxMs: 0, good: 0 };
@@ -62,8 +80,11 @@ export class Game {
     this.maxRenderDistance = opts.renderDistance;
     this.autoRenderDistance = opts.autoRenderDistance;
     this.setRenderDistance(opts.renderDistance);
+    this.mode = opts.mode;
 
     const s = opts.save;
+    const sp = this.findSpawn();
+    this.spawn = [sp[0] + 0.5, sp[1], sp[2] + 0.5];
     if (s) {
       this.world.loadEdits(s.edits);
       Object.assign(this.player.box, { x: s.player.x, y: s.player.y, z: s.player.z });
@@ -72,12 +93,15 @@ export class Game {
       this.player.flying = s.player.flying;
       this.time = s.time;
       this.mode = s.mode;
-      this.hotbar = s.hotbar.filter((id) => id > 0 && id < MATERIALS.length);
-      while (this.hotbar.length < 9) this.hotbar.push(DEFAULT_HOTBAR[this.hotbar.length]);
+      this.health = s.health ?? MAX_HEALTH;
+      this.brush = s.brush ?? (this.mode === "creative" ? 16 : 2);
+      if (s.inventory) this.inventory.slots = s.inventory;
+      else if (s.hotbar) s.hotbar.forEach((id, i) => (this.inventory.slots[i] = { kind: "material", id, kg: 1000 }));
       this.spawned = true;
     } else {
-      const sp = this.findSpawn();
-      Object.assign(this.player.box, { x: sp[0] + 0.5, y: sp[1], z: sp[2] + 0.5 });
+      Object.assign(this.player.box, { x: this.spawn[0], y: this.spawn[1], z: this.spawn[2] });
+      this.brush = this.mode === "creative" ? 16 : 2;
+      if (this.mode === "creative") this.fillCreativeHotbar();
     }
     if (opts.bench) {
       this.mode = "creative";
@@ -87,8 +111,7 @@ export class Game {
       this.spawned = true;
       this.bench = { t: 0, frames: [], started: false };
     }
-    this.hud.renderHotbar(this.hotbar, this.selected);
-    this.updateModeLabel();
+    this.refreshHud();
 
     document.addEventListener("pointerlockchange", () => {
       if (!this.input.locked && !this.paused) this.setPaused(true);
@@ -97,7 +120,13 @@ export class Game {
     requestAnimationFrame(this.frame);
   }
 
-  /** Searches outward in a spiral from the origin for dry land. */
+  private fillCreativeHotbar() {
+    DEFAULT_HOTBAR.forEach((id, i) => {
+      if (!this.inventory.slots[i]) this.inventory.slots[i] = { kind: "material", id, kg: 1000 };
+    });
+  }
+
+  /** Searches outward in a spiral from the origin for dry, gentle land. */
   private findSpawn(): [number, number, number] {
     for (let r = 0; r < 4000; r += 16) {
       const steps = Math.max(1, Math.floor((r * Math.PI * 2) / 16));
@@ -105,10 +134,19 @@ export class Game {
         const a = (i / steps) * Math.PI * 2;
         const x = Math.round(Math.cos(a) * r), z = Math.round(Math.sin(a) * r);
         const c = this.gen.column(x, z);
-        if (c.height > SEA_LEVEL + 2 && c.biome !== "mountains") return [x, c.height + 1, z];
+        if (c.height > SEA_LEVEL + 2 && (c.biome === "forest" || c.biome === "plains")) return [x, c.height + 1, z];
       }
     }
     return [0, 100, 0];
+  }
+
+  get heldItem(): Item | null {
+    return this.inventory.slots[this.selected];
+  }
+
+  get heldTool(): ToolInfo | null {
+    const it = this.heldItem;
+    return it?.kind === "piece" ? it.tool : null;
   }
 
   setRenderDistance(d: number) {
@@ -125,22 +163,54 @@ export class Game {
     this.opts.onPauseChange(p);
   }
 
-  private updateModeLabel() {
-    document.getElementById("mode")!.textContent =
-      this.mode === "creative" ? "Creative · instant break · double-tap Space to fly" : "Survival preview · break time depends on toughness";
+  setMode(m: Mode) {
+    this.mode = m;
+    if (m === "creative") {
+      this.fillCreativeHotbar();
+      this.health = MAX_HEALTH;
+    } else this.player.flying = false;
+    this.brush = m === "creative" ? 16 : Math.min(this.brush, 4);
+    this.refreshHud();
+  }
+
+  refreshHud() {
+    this.hud.renderHotbar(this.inventory.slots.slice(0, 9), this.selected, this.mode);
+    this.hud.setMode(this.mode, this.brush);
+    const it = this.heldItem;
+    if (!it) this.renderer.setHeld("hand", null, 1, [0, 0, 0]);
+    else if (it.kind === "material") {
+      this.renderer.setHeld(`m${it.id}`, new Uint16Array(BITS3).fill(it.id), 0.11, [0, 0, 0]);
+    } else {
+      const [sx, sy, sz] = pieceSize(it.bits);
+      // Centre the piece on the hand. Pieces sit at the grid origin, and the mesh spans -0.5..0.5.
+      const c: [number, number, number] = [0.5 - sx / 32, 0.5 - sy / 32, 0.5 - sz / 32];
+      this.renderer.setHeld(`p${it.count}:${it.tool.name}:${this.selected}`, it.bits, 1, c);
+    }
+  }
+
+  private toast(msg: string) {
+    // Don't repeat the same message every frame while the button is held.
+    if (msg === this.lastToast) return;
+    this.lastToast = msg;
+    this.hud.toast(msg, 3200);
+    setTimeout(() => {
+      if (this.lastToast === msg) this.lastToast = "";
+    }, 3200);
   }
 
   async save() {
-    if (this.opts.bench || !this.spawned) return;
+    if (this.opts.bench || !this.spawned || this.dead) return;
     const b = this.player.box;
     await writeSave({
-      version: 1,
+      version: 2,
       seed: this.opts.seed,
       seedText: this.opts.seedText,
       player: { x: b.x, y: b.y, z: b.z, yaw: this.player.yaw, pitch: this.player.pitch, flying: this.player.flying },
       time: this.time,
       mode: this.mode,
-      hotbar: this.hotbar,
+      inventory: this.inventory.slots,
+      health: this.health,
+      brush: this.brush,
       edits: this.world.serializeEdits(),
       savedAt: Date.now(),
     });
@@ -152,56 +222,78 @@ export class Game {
     const rawDt = (now - this.lastFrame) / 1000;
     this.lastFrame = now;
     const dt = Math.min(rawDt, 0.05);
-    this.clock += dt;
 
     const b = this.player.box;
     this.world.update(b.x, b.z, dt);
     const ready = this.world.isAreaReady(b.x, b.z, 1);
 
     if (!this.spawned && ready) {
-      // Drop the player onto the real surface. Edits from a save may have changed it.
+      // Drop the player onto the real surface.
       let y = 190;
-      while (y > 1 && this.world.getVoxel(Math.floor(b.x), y, Math.floor(b.z)) === AIR) y--;
+      // Skip down through air and tree canopies, so nobody spawns on top of a tree.
+      const skip = new Set([AIR, matId("oak_leaves"), matId("spruce_leaves"), matId("oak_log"), matId("spruce_log")]);
+      while (y > 1 && skip.has(this.world.getVoxel(Math.floor(b.x), y, Math.floor(b.z)))) y--;
       b.y = y + 1;
       this.spawned = true;
     }
     document.getElementById("loading")!.hidden = ready;
 
-    if (!this.paused && ready) this.tick(dt, now / 1000);
+    if (!this.paused && ready && !this.dead) this.tick(dt, now / 1000);
     else if (this.bench && ready && !this.bench.started) {
       this.bench.started = true;
       this.paused = false;
     }
 
     if (!this.paused) this.time = (this.time + dt / DAY_SECONDS) % 1;
+    const moving = Math.hypot(this.player.vel[0], this.player.vel[2]);
+    if (this.player.onGround) this.walkPhase += moving * dt * 2.2;
     this.updateCamera();
     this.renderer.setTimeOfDay(this.time, this.player.headInWater);
-    this.renderer.render();
+    this.renderer.render(dt, this.walkPhase);
     this.trackPerf(rawDt);
     this.input.endFrame();
   };
 
+  private solidQuery: SolidQuery = (x, y, z) => {
+    const b = this.world.getBlock(x, y, z);
+    if (b === -1) return true; // unloaded chunks are solid, so the player can't fall through
+    if (typeof b === "number") return SOLID[b] === 1;
+    return b;
+  };
+
+  private bit = (x: number, y: number, z: number) => this.world.getBit(x, y, z);
+
   private tick(dt: number, nowS: number) {
     const inp = this.input;
-    if (this.bench) {
-      this.runBench(dt);
-    } else {
-      this.player.update(dt, inp, (x, y, z) => this.world.getVoxel(x, y, z), this.mode === "creative", nowS);
+    const survival = this.mode === "survival";
+    if (this.bench) this.runBench(dt);
+    else {
+      this.player.speedFactor = survival ? this.inventory.speedFactor : 1;
+      this.player.update(dt, inp, this.bit, this.solidQuery, !survival, nowS);
     }
+    if (survival) this.survivalTick(dt);
+    else this.player.landingSpeed = 0;
+    if (this.dead) return;
 
-    // Hotbar selection
     for (let i = 0; i < 9; i++) if (inp.pressed.has(`Digit${i + 1}`)) this.select(i);
     if (inp.wheel) this.select((this.selected + inp.wheel + 9) % 9);
-    if (inp.pressed.has("KeyG")) {
-      this.mode = this.mode === "creative" ? "survival" : "creative";
-      this.updateModeLabel();
-      this.hud.toast(this.mode === "creative" ? "Creative mode" : "Survival preview");
+    if (inp.pressed.has("BracketLeft") || inp.pressed.has("BracketRight")) {
+      const i = BRUSHES.indexOf(this.brush) + (inp.pressed.has("BracketRight") ? 1 : -1);
+      this.brush = BRUSHES[Math.max(0, Math.min(BRUSHES.length - 1, i))];
+      this.hud.setMode(this.mode, this.brush);
+      this.toast(`Cube size ${this.brush} bit${this.brush > 1 ? "s" : ""} (${(this.brush * 6.25).toFixed(this.brush === 1 ? 2 : 1)} cm)`);
     }
     if (inp.pressed.has("F3")) this.hud.perfVisible = !this.hud.perfVisible;
+    if (inp.pressed.has("KeyQ") && this.heldItem) {
+      this.toast(`Dropped ${itemName(this.heldItem)}`);
+      this.inventory.slots[this.selected] = null;
+      this.refreshHud();
+    }
     if (inp.pressed.has("KeyE")) {
       this.input.unlock();
-      document.getElementById("picker")!.hidden = false;
       this.paused = true;
+      if (survival) this.hud.openInventory(this.inventory, this.selected, (i) => this.swapIntoHotbar(i));
+      else document.getElementById("picker")!.hidden = false;
       return;
     }
     this.interact(dt);
@@ -213,73 +305,245 @@ export class Game {
     }
   }
 
-  select(i: number) {
-    this.selected = i;
-    this.hud.renderHotbar(this.hotbar, this.selected);
+  /** Health, breath, fall damage, burns. */
+  private survivalTick(dt: number) {
+    const p = this.player;
+    this.sinceDamage += dt;
+    // A landing faster than about 7 m/s (a fall of ~2.5 m) starts to hurt.
+    if (p.landingSpeed > 7) {
+      const fell = (p.landingSpeed * p.landingSpeed) / (2 * 9.81);
+      this.damage((p.landingSpeed - 7) * 12, `fell ${fell.toFixed(1)} m`);
+    }
+    p.landingSpeed = 0;
+
+    const eye = p.eye;
+    const headMat = this.world.getBit(Math.floor(eye[0] * 16), Math.floor(eye[1] * 16), Math.floor(eye[2] * 16));
+    const feetMat = this.world.getBit(Math.floor(p.box.x * 16), Math.floor((p.box.y + 0.2) * 16), Math.floor(p.box.z * 16));
+    const lava = matId("lava");
+    if (headMat === lava || feetMat === lava) this.damage(40 * dt, "burned in lava (about 1,200 °C)");
+    if (p.headInWater) {
+      this.breath = Math.max(0, this.breath - dt);
+      if (this.breath === 0) this.damage(10 * dt, "drowned");
+    } else this.breath = Math.min(MAX_BREATH, this.breath + dt * 6);
+    if (headMat > 0 && SOLID[headMat]) this.damage(8 * dt, `suffocated inside ${MATERIALS[headMat].name.toLowerCase()}`);
+    if (this.sinceDamage > 6) this.health = Math.min(MAX_HEALTH, this.health + dt * 0.5);
+    this.hud.setVitals(this.health / MAX_HEALTH, this.breath / MAX_BREATH, p.headInWater || this.breath < MAX_BREATH, this.inventory.totalKg);
   }
 
+  private damage(amount: number, cause: string) {
+    if (this.mode !== "survival" || this.dead) return;
+    this.health -= amount;
+    this.sinceDamage = 0;
+    if (amount >= 3) this.hud.flashDamage();
+    if (this.health <= 0) {
+      this.health = 0;
+      this.dead = true;
+      this.input.unlock();
+      this.opts.onDeath(cause);
+    }
+  }
+
+  respawn() {
+    this.dead = false;
+    this.health = MAX_HEALTH;
+    this.breath = MAX_BREATH;
+    this.inventory.slots.fill(null);
+    Object.assign(this.player.box, { x: this.spawn[0], y: this.spawn[1] + 1, z: this.spawn[2] });
+    this.player.vel = [0, 0, 0];
+    this.spawned = false;
+    this.refreshHud();
+    this.setPaused(false);
+  }
+
+  select(i: number) {
+    this.selected = i;
+    this.refreshHud();
+  }
+
+  /** Creative picker: put a material in the selected slot. */
   pickMaterial(id: number) {
-    this.hotbar[this.selected] = id;
-    this.hud.renderHotbar(this.hotbar, this.selected);
+    this.inventory.slots[this.selected] = { kind: "material", id, kg: 1000 };
+    this.refreshHud();
+  }
+
+  swapIntoHotbar(i: number) {
+    const s = this.inventory.slots;
+    [s[i], s[this.selected]] = [s[this.selected], s[i]];
+    this.refreshHud();
+  }
+
+  /** Snaps a bit coordinate down to the cube grid. */
+  private snap(v: number, size: number) {
+    return v - (((v % size) + size) % size);
+  }
+
+  private scanCube(x0: number, y0: number, z0: number, size: number): Map<number, number> {
+    const counts = new Map<number, number>();
+    for (let y = y0; y < y0 + size; y++)
+      for (let z = z0; z < z0 + size; z++)
+        for (let x = x0; x < x0 + size; x++) {
+          const id = this.world.getBit(x, y, z);
+          counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+    return counts;
   }
 
   private interact(dt: number) {
-    const get = (x: number, y: number, z: number) => this.world.getVoxel(x, y, z);
-    // Water can't be broken, but you can place blocks against it.
-    this.target = raycast(get, this.player.eye, this.player.look, REACH, (id) => id !== AIR && !LIQUID[id]);
+    const p = this.player;
+    const eye = p.eye;
+    const o: [number, number, number] = [eye[0] * BITS, eye[1] * BITS, eye[2] * BITS];
+    this.target = raycast(this.bit, o, p.look, REACH * BITS, (id) => id !== AIR && !LIQUID[id]);
     const t = this.target;
-    const hl = this.renderer.highlight;
-    if (t && t.id >= 0) {
-      hl.visible = true;
-      hl.position.set(t.x + 0.5, t.y + 0.5, t.z + 0.5);
-      this.hud.showInspector(MATERIALS[t.id], [t.x, t.y, t.z]);
-    } else {
-      hl.visible = false;
-      this.hud.showInspector(null);
-    }
-
-    // Break
     const inp = this.input;
-    if (t && t.id > 0 && inp.mouseDown[0]) {
-      if (this.mode === "creative") {
-        // Instant: one block per click, then one every 0.2 s while held.
+    const survival = this.mode === "survival";
+    const held = this.heldItem;
+    const tool = this.heldTool;
+
+    if (!t || t.id < 0) {
+      this.renderer.highlight.visible = false;
+      this.hud.showInspector(null);
+      this.renderer.showBreakProgress(0, 0, 0, 1, 0);
+      this.work.key = "";
+      return;
+    }
+    const size = this.brush;
+    const cx = this.snap(t.x, size), cy = this.snap(t.y, size), cz = this.snap(t.z, size);
+    this.renderer.setHighlight(cx / BITS, cy / BITS, cz / BITS, size / BITS);
+    const mat = MATERIALS[t.id];
+    const wr = workRate(survival ? tool : null, mat);
+    this.hud.showInspector(mat, [t.x >> 4, t.y >> 4, t.z >> 4], survival ? { tool: tool?.name ?? "Bare hands", ok: wr.ok, reason: wr.reason } : null);
+
+    // Break / carve
+    if (inp.mouseDown[0]) {
+      if (!survival) {
         this.breakCooldown -= dt;
         if (inp.mousePressed[0] || this.breakCooldown <= 0) {
-          this.world.setVoxel(t.x, t.y, t.z, AIR);
-          this.breakCooldown = 0.2;
+          this.world.fillCube(t.x, t.y, t.z, size, AIR);
+          this.renderer.swingHand();
+          this.breakCooldown = 0.18;
         }
       } else {
-        const key = `${t.x},${t.y},${t.z}`;
-        if (key !== this.breakKey) {
-          this.breakKey = key;
-          this.breakProgress = 0;
+        const key = `${cx},${cy},${cz},${size},${this.selected}`;
+        if (key !== this.work.key) {
+          const removed = this.scanCube(cx, cy, cz, size);
+          removed.delete(AIR);
+          for (const id of [...removed.keys()]) if (LIQUID[id]) removed.delete(id);
+          const wt = workTime(tool, removed);
+          this.work = { key, progress: 0, seconds: wt.seconds, removed, reason: wt.reason };
         }
-        // Bare hands for now: tougher materials take longer. Tools arrive in v0.3.
-        this.breakProgress += dt / (0.25 + MATERIALS[t.id].toughness * 0.6);
-        if (this.breakProgress >= 1) {
-          this.world.setVoxel(t.x, t.y, t.z, AIR);
-          this.breakProgress = 0;
-          this.breakKey = "";
+        const w = this.work;
+        let kg = 0;
+        for (const [id, n] of w.removed) kg += bitsMassKg(id, n);
+        if (!isFinite(w.seconds)) this.toast(w.reason ?? "Too hard to break.");
+        else if (!this.inventory.canCarry(kg)) {
+          this.toast(`That cube weighs ${formatKg(kg)}: more than you can carry. Use a smaller cube size ([ key).`);
+        } else {
+          w.progress += dt / w.seconds;
+          if (Math.floor(w.progress * 4) !== Math.floor((w.progress - dt / w.seconds) * 4)) this.renderer.swingHand();
+          if (w.progress >= 1) {
+            const got = this.world.fillCube(t.x, t.y, t.z, size, AIR, (old) => !LIQUID[old]);
+            if (got) for (const [id, n] of got) if (id !== AIR) this.inventory.addMaterial(id, bitsMassKg(id, n));
+            this.work.key = "";
+            this.refreshHud();
+          }
         }
-        this.renderer.showBreakProgress(t.x, t.y, t.z, this.breakProgress);
+        this.renderer.showBreakProgress(cx / BITS, cy / BITS, cz / BITS, size / BITS, Math.min(1, this.work.progress));
       }
     } else {
-      this.breakProgress = 0;
+      this.work.key = "";
       this.breakCooldown = 0;
-      this.breakKey = "";
-      this.renderer.showBreakProgress(0, 0, 0, 0);
+      this.renderer.showBreakProgress(0, 0, 0, 1, 0);
     }
 
     // Place
-    if (t && t.id >= 0 && inp.mousePressed[2]) {
-      const px = t.x + t.nx, py = t.y + t.ny, pz = t.z + t.nz;
-      const id = this.hotbar[this.selected];
-      const cur = this.world.getVoxel(px, py, pz);
-      const blocked = SOLID[id] && overlapsVoxel(this.player.box, px, py, pz);
-      if ((cur === AIR || LIQUID[cur]) && !blocked) this.world.setVoxel(px, py, pz, id);
+    if (inp.mousePressed[2] && held) {
+      if (held.kind === "material") this.placeMaterial(t, held);
+      else this.placePiece(t, held);
     }
-    // Pick block
-    if (t && t.id > 0 && inp.mousePressed[1]) this.pickMaterial(t.id);
+    // Pick up a loose piece
+    if (inp.pressed.has("KeyF")) this.pickUp(t);
+    // Creative: copy the material you're looking at
+    if (inp.mousePressed[1] && !survival) this.pickMaterial(t.id);
+  }
+
+  private placeMaterial(t: RayHit, held: Extract<Item, { kind: "material" }>) {
+    const survival = this.mode === "survival";
+    const px = t.x + t.nx, py = t.y + t.ny, pz = t.z + t.nz;
+    if (LIQUID[held.id]) {
+      if (survival) return this.toast("You need a container to carry liquids.");
+      const X = px >> 4, Y = py >> 4, Z = pz >> 4;
+      if (this.world.getBlock(X, Y, Z) === AIR) this.world.setVoxel(X, Y, Z, held.id);
+      return;
+    }
+    const size = this.brush;
+    const ox = this.snap(px, size), oy = this.snap(py, size), oz = this.snap(pz, size);
+    if (overlapsCube(this.player.box, ox / BITS, oy / BITS, oz / BITS, size / BITS)) return;
+    const free = (old: number) => old === AIR || LIQUID[old] === 1;
+    if (survival) {
+      let n = 0;
+      for (const [id, c] of this.scanCube(ox, oy, oz, size)) if (free(id)) n += c;
+      const need = bitsMassKg(held.id, n);
+      if (need > held.kg + 1e-9) return this.toast(`Need ${formatKg(need)} of ${MATERIALS[held.id].name.toLowerCase()}; you have ${formatKg(held.kg)}.`);
+    }
+    const changed = this.world.fillCube(px, py, pz, size, held.id, free);
+    if (!changed) return;
+    this.renderer.swingHand();
+    if (survival) {
+      let n = 0;
+      for (const c of changed.values()) n += c;
+      this.inventory.takeMaterial(this.selected, bitsMassKg(held.id, n));
+      this.refreshHud();
+    }
+  }
+
+  /** Sets a carried piece back into the world, inside the block next to the face you're looking at. */
+  private placePiece(t: RayHit, held: Extract<Item, { kind: "piece" }>) {
+    const px = t.x + t.nx, py = t.y + t.ny, pz = t.z + t.nz;
+    const X = px >> 4, Y = py >> 4, Z = pz >> 4;
+    const cur = this.world.getBlock(X, Y, Z);
+    if (cur === -1 || (typeof cur === "number" && cur !== AIR && !LIQUID[cur])) return;
+    const [sx, sy, sz] = pieceSize(held.bits);
+    const clamp = (v: number, s: number) => Math.max(0, Math.min(BITS - s, v));
+    // Centre the piece on the aimed bit; when placing on top of something, rest it on the surface.
+    const ox = clamp((px & 15) - (sx >> 1), sx);
+    const oy = t.ny === 1 ? clamp(py & 15, sy) : clamp((py & 15) - (sy >> 1), sy);
+    const oz = clamp((pz & 15) - (sz >> 1), sz);
+    const grid = typeof cur === "number" ? new Uint16Array(BITS3) : cur.slice();
+    for (let i = 0; i < BITS3; i++) {
+      if (!held.bits[i]) continue;
+      const j = bidx((i & 15) + ox, (i >> 8) + oy, ((i >> 4) & 15) + oz);
+      if (grid[j] !== AIR && !LIQUID[grid[j]]) return this.toast("No room there.");
+      grid[j] = held.bits[i];
+    }
+    if (overlapsCube(this.player.box, X + ox / BITS, Y + oy / BITS, Z + oz / BITS, Math.max(sx, sy, sz) / BITS)) return;
+    this.world.setBits(X, Y, Z, grid);
+    this.renderer.swingHand();
+    if (this.mode === "survival") this.inventory.slots[this.selected] = null;
+    this.refreshHud();
+  }
+
+  private pickUp(t: RayHit) {
+    const X = t.x >> 4, Y = t.y >> 4, Z = t.z >> 4;
+    const block = this.world.getBlock(X, Y, Z);
+    if (typeof block === "number") {
+      const m = MATERIALS[block];
+      return this.toast(`That's a whole 1 m³ block of ${m.name.toLowerCase()} (${formatKg(m.density)}). Carve a smaller piece off it first.`);
+    }
+    const res = extractPiece(block, t.x & 15, t.y & 15, t.z & 15, (nx, ny, nz, id) =>
+      this.world.getBit(X * BITS + nx, Y * BITS + ny, Z * BITS + nz) === id,
+    );
+    const m = MATERIALS[res.id];
+    if (res.attached) return this.toast(`This piece is still joined to the rest of the ${m.name.toLowerCase()}. Carve all the way around it first.`);
+    const item = makePiece(res.piece, res.id, res.count);
+    if (!this.inventory.canCarry(item.kg)) return this.toast(`${itemName(item)} weighs ${formatKg(item.kg)}, which is too heavy to carry.`);
+    const grid = block.slice();
+    for (let i = 0; i < BITS3; i++) if (res.mask[i]) grid[i] = AIR;
+    const slot = this.inventory.slots[this.selected] ? -1 : this.selected;
+    if (!this.inventory.add(item, slot)) return this.toast("Your inventory is full.");
+    this.world.setBits(X, Y, Z, grid);
+    this.renderer.swingHand();
+    this.toast(item.kind === "piece" && item.tool.type !== "chunk" ? `Picked up: ${item.tool.name} (${formatKg(item.kg)}). It works as a tool.` : `Picked up ${itemName(item)} (${formatKg(item.kg)})`);
+    this.refreshHud();
   }
 
   private updateCamera() {
@@ -326,9 +590,9 @@ export class Game {
       `${this.perfStats.fps.toFixed(0)} fps  avg ${this.perfStats.avgMs.toFixed(1)} ms  worst ${this.perfStats.maxMs.toFixed(1)} ms`,
       `draw calls ${info.calls}  triangles ${(info.triangles / 1000).toFixed(0)}k`,
       `chunks ${s.loaded} loaded / ${s.meshed} meshed  queue ${s.pending}  workers ${this.world.pool.size} (${s.busy} busy)`,
-      `generate ${this.world.pool.stats.genMs.toFixed(1)} ms  mesh ${this.world.pool.stats.meshMs.toFixed(1)} ms per chunk`,
+      `split blocks ${s.split}  generate ${this.world.pool.stats.genMs.toFixed(1)} ms  mesh ${this.world.pool.stats.meshMs.toFixed(1)} ms per chunk`,
       `render distance ${this.world.renderDistance}${this.autoRenderDistance ? " (auto)" : ""}`,
-      `xyz ${b.x.toFixed(1)} ${b.y.toFixed(1)} ${b.z.toFixed(1)}  biome ${col.biome}`,
+      `xyz ${b.x.toFixed(2)} ${b.y.toFixed(2)} ${b.z.toFixed(2)}  biome ${col.biome}`,
       `time ${String(Math.floor(hrs)).padStart(2, "0")}:${String(Math.floor((hrs % 1) * 60)).padStart(2, "0")}`,
     ]);
   }

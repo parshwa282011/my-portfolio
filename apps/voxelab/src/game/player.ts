@@ -1,5 +1,5 @@
-import { LIQUID, SOLID } from "../chem/materials";
-import { sweepAxis, type AABB } from "../engine/physics/collide";
+import { LIQUID } from "../chem/materials";
+import { sweepAxis, type AABB, type SolidQuery } from "../engine/physics/collide";
 import type { Input } from "./input";
 
 /** Physical constants. Gravity is Earth's real value. */
@@ -11,7 +11,11 @@ const FLY = 11;
 const FLY_FAST = 30;
 const EYE = 1.62;
 
-export type VoxelGetter = (x: number, y: number, z: number) => number;
+/** Material at a bit position (16 per metre); -1 if not loaded. */
+export type BitGetter = (bx: number, by: number, bz: number) => number;
+
+/** Highest ledge you can walk up without jumping: 9 bits ≈ 56 cm, about two stair steps. */
+const STEP = 9 / 16;
 
 export class Player {
   box: AABB = { x: 0.5, y: 80, z: 0.5, hw: 0.3, h: 1.8 };
@@ -23,6 +27,10 @@ export class Player {
   inWater = false;
   headInWater = false;
   sensitivity = 0.0022;
+  /** Speed of the last hard landing in m/s, read and cleared by the game for fall damage. */
+  landingSpeed = 0;
+  /** 1 = unloaded; less than 1 when carrying a heavy load. */
+  speedFactor = 1;
   private lastSpace = -1;
 
   get eye(): [number, number, number] {
@@ -34,7 +42,7 @@ export class Player {
     return [-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp];
   }
 
-  update(dt: number, input: Input, get: VoxelGetter, canFly: boolean, now: number) {
+  update(dt: number, input: Input, bit: BitGetter, query: SolidQuery, canFly: boolean, now: number) {
     this.yaw -= input.dx * this.sensitivity;
     this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - input.dy * this.sensitivity));
 
@@ -61,8 +69,9 @@ export class Player {
     const wz = -fx * sin + fz * cos;
     const sprint = k.has("ControlLeft") || k.has("ShiftRight");
 
-    const feet = get(Math.floor(this.box.x), Math.floor(this.box.y + 0.3), Math.floor(this.box.z));
-    const head = get(Math.floor(this.box.x), Math.floor(this.box.y + EYE), Math.floor(this.box.z));
+    const b16 = (v: number) => Math.floor(v * 16);
+    const feet = bit(b16(this.box.x), b16(this.box.y + 0.3), b16(this.box.z));
+    const head = bit(b16(this.box.x), b16(this.box.y + EYE), b16(this.box.z));
     this.inWater = feet > 0 && LIQUID[feet] === 1;
     this.headInWater = head > 0 && LIQUID[head] === 1;
 
@@ -82,41 +91,53 @@ export class Player {
       if (k.has("ShiftLeft")) this.vel[1] -= 8 * dt;
       this.vel[1] *= Math.max(0, 1 - 2.5 * dt);
     } else {
-      const sp = sprint ? SPRINT : WALK;
+      const sp = (sprint ? SPRINT : WALK) * this.speedFactor;
       const a = Math.min(1, dt * (this.onGround ? 14 : 2));
       this.vel[0] += (wx * sp - this.vel[0]) * a;
       this.vel[2] += (wz * sp - this.vel[2]) * a;
       this.vel[1] -= GRAVITY * dt;
       // Quadratic air drag gives a terminal velocity of about 55 m/s.
       this.vel[1] -= Math.sign(this.vel[1]) * 0.0032 * this.vel[1] * this.vel[1] * dt;
-      if (this.onGround && k.has("Space")) this.vel[1] = JUMP_V;
+      if (this.onGround && k.has("Space")) this.vel[1] = JUMP_V * Math.sqrt(this.speedFactor);
     }
 
-    // Unloaded chunks count as solid so the player can't fall through the world.
-    const solid = (x: number, y: number, z: number) => {
-      const id = get(x, y, z);
-      return id < 0 || SOLID[id] === 1;
-    };
     const steps = Math.max(1, Math.ceil((Math.hypot(this.vel[0], this.vel[1], this.vel[2]) * dt) / 0.4));
     const h = dt / steps;
+    const wasOnGround = this.onGround;
     this.onGround = false;
     for (let s = 0; s < steps; s++) {
-      const dy = this.vel[1] * h;
-      const my = sweepAxis(this.box, 1, dy, solid);
+      const vy = this.vel[1];
+      const dy = vy * h;
+      const my = sweepAxis(this.box, 1, dy, query);
       if (my !== dy) {
-        if (dy < 0) this.onGround = true;
+        if (dy < 0) {
+          this.onGround = true;
+          if (!this.flying && !this.inWater && -vy > this.landingSpeed) this.landingSpeed = -vy;
+        }
         this.vel[1] = 0;
       }
       for (const ax of [0, 2] as const) {
         const d = this.vel[ax] * h;
-        const m = sweepAxis(this.box, ax, d, solid);
-        if (m !== d) {
-          // Climb out onto a ledge when swimming against it.
-          if (this.inWater && !solid(Math.floor(this.box.x), Math.floor(this.box.y + 1.0), Math.floor(this.box.z))) this.vel[1] = Math.max(this.vel[1], 3.5);
-          this.vel[ax] = 0;
-        }
+        if (d === 0) continue;
+        const m = sweepAxis(this.box, ax, d, query);
+        if (m === d) continue;
+        // Blocked: try stepping up a low ledge (stairs, carved steps, a pebble).
+        if ((wasOnGround || this.onGround) && !this.flying && this.tryStep(ax, d - m, query)) continue;
+        // Climb out onto a ledge when swimming against it.
+        if (this.inWater) this.vel[1] = Math.max(this.vel[1], 3.5);
+        this.vel[ax] = 0;
       }
     }
     if (this.flying && this.onGround && !k.has("Space")) this.flying = false;
+  }
+
+  private tryStep(axis: 0 | 2, remaining: number, query: SolidQuery): boolean {
+    const save = { ...this.box };
+    const up = sweepAxis(this.box, 1, STEP, query);
+    const moved = sweepAxis(this.box, axis, remaining, query);
+    sweepAxis(this.box, 1, -up, query);
+    if (Math.abs(moved) > Math.abs(remaining) * 0.5 && this.box.y > save.y + 1e-3) return true;
+    Object.assign(this.box, save);
+    return false;
   }
 }

@@ -93,7 +93,7 @@ describe("collision", () => {
     expect(box.y).toBeCloseTo(10, 3);
   });
   it("stops at a wall", () => {
-    const wall = (x: number) => x >= 5;
+    const wall = (x: number) => x >= 5 && x < 7;
     const box = { x: 4.0, y: 0, z: 0.5, hw: 0.3, h: 1.8 };
     sweepAxis(box, 0, 3, wall);
     expect(box.x).toBeCloseTo(4.7, 3);
@@ -102,19 +102,19 @@ describe("collision", () => {
 
 describe("world generation", () => {
   it("is deterministic for a seed", () => {
-    const a = new WorldGen(1234).generate(0, 2, 0);
-    const b = new WorldGen(1234).generate(0, 2, 0);
+    const a = new WorldGen(1234).generate(0, 2, 0).data;
+    const b = new WorldGen(1234).generate(0, 2, 0).data;
     expect(a).toEqual(b);
-    const c = new WorldGen(99).generate(0, 2, 0);
+    const c = new WorldGen(99).generate(0, 2, 0).data;
     expect(c).not.toEqual(a);
   });
   it("has a solid floor, a surface, and some ore underground", () => {
     const g = new WorldGen(42);
-    const bottom = g.generate(0, 0, 0);
+    const bottom = g.generate(0, 0, 0).data;
     expect(SOLID[bottom[vidx(0, 0, 0)]]).toBe(1);
     const counts = new Map<number, number>();
     for (let cx = 0; cx < 3; cx++) for (let cy = 0; cy < 2; cy++) {
-      const d = g.generate(cx, cy, 0);
+      const d = g.generate(cx, cy, 0).data;
       for (let i = 0; i < CS3; i++) counts.set(d[i], (counts.get(d[i]) ?? 0) + 1);
     }
     const ores = ["hematite", "coal", "malachite", "cassiterite", "quartz"].map(matId);

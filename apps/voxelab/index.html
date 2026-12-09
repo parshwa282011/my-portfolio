@@ -10,7 +10,13 @@
     <canvas id="view"></canvas>
 
     <div id="crosshair"></div>
+    <div id="hurt"></div>
     <div id="hud">
+      <div id="vitals" hidden>
+        <div class="bar"><span>Health</span><i><b id="hp"></b></i></div>
+        <div class="bar" id="air-row" hidden><span>Breath</span><i><b id="air"></b></i></div>
+        <div id="load"></div>
+      </div>
       <div id="mode"></div>
       <div id="held"></div>
       <div id="hotbar"></div>
@@ -23,15 +29,19 @@
     <section id="menu" class="overlay">
       <div class="panel">
         <h1>Voxelab</h1>
-        <p class="tag">A voxel world made of real materials. v0.1: the engine.</p>
+        <p class="tag">A voxel world made of real materials. Every block splits into 16×16×16 bits you can carve.</p>
         <div id="menu-title">
           <button id="btn-continue" hidden>Continue</button>
           <label>Seed <input id="seed" placeholder="random" maxlength="40" /></label>
-          <button id="btn-new">New world</button>
+          <div class="two">
+            <button id="btn-survival">New survival world</button>
+            <button id="btn-creative" class="alt">New creative world</button>
+          </div>
           <button id="btn-bench" class="ghost">Run 30 s benchmark</button>
         </div>
         <div id="menu-pause" hidden>
           <button id="btn-resume">Resume</button>
+          <button id="btn-mode" class="ghost">Switch to creative</button>
           <button id="btn-quit" class="ghost">Save and quit to title</button>
         </div>
         <details>
@@ -44,11 +54,22 @@
           <table class="keys">
             <tr><th>WASD</th><td>move</td><th>Space</th><td>jump / swim up</td></tr>
             <tr><th>Ctrl</th><td>sprint</td><th>Space ×2</th><td>fly (creative)</td></tr>
-            <tr><th>Left click</th><td>break</td><th>Right click</th><td>place</td></tr>
-            <tr><th>Middle click</th><td>pick block</td><th>1–9 / wheel</th><td>hotbar</td></tr>
-            <tr><th>E</th><td>all materials</td><th>G</th><td>creative / survival</td></tr>
+            <tr><th>Left click</th><td>break / carve</td><th>Right click</th><td>place</td></tr>
+            <tr><th>[ ]</th><td>cube size 1–16 bits</td><th>F</th><td>pick up a loose piece</td></tr>
+            <tr><th>1–9 / wheel</th><td>hotbar</td><th>Q</th><td>drop held item</td></tr>
+            <tr><th>E</th><td>inventory / materials</td><th>Middle click</th><td>copy block (creative)</td></tr>
             <tr><th>F3</th><td>performance</td><th>Esc</th><td>pause</td></tr>
           </table>
+        </details>
+        <details>
+          <summary>How survival works</summary>
+          <ul class="guide">
+            <li>There are no crafting recipes. A tool is whatever shape you carve, and it's named and rated by its shape and material.</li>
+            <li>Start by picking up (F) loose sticks and cobbles from the ground. A rounded cobble is a <b>hammerstone</b>. A thin flint flake is a <b>blade</b>.</li>
+            <li>Hardness is real. You can't punch wood or rock: a tool must be harder than the material it cuts (the Mohs scale), and hammerstones crush rock.</li>
+            <li>Use a smaller cube size ([) to carve precisely. Carve a piece free from the rest of a block, then pick it up to get a new tool.</li>
+            <li>Everything has real mass. One bit is 6.25 cm across, and a bit of granite weighs 660 g. You slow down above 25 kg and can carry 80 kg at most.</li>
+          </ul>
         </details>
         <p id="bench-result" hidden></p>
       </div>
@@ -58,6 +79,22 @@
       <div class="panel wide">
         <h2>Materials <small>click one to put it in the selected hotbar slot · Esc closes</small></h2>
         <div id="picker-grid"></div>
+      </div>
+    </section>
+
+    <section id="inventory" class="overlay" hidden>
+      <div class="panel wide">
+        <h2>Inventory <small>click a slot to swap it with your selected hotbar slot · E or Esc closes</small></h2>
+        <div id="inv-grid"></div>
+        <p id="inv-load"></p>
+      </div>
+    </section>
+
+    <section id="death" class="overlay" hidden>
+      <div class="panel">
+        <h1>You died</h1>
+        <p id="death-cause" class="tag"></p>
+        <button id="btn-respawn">Respawn (you lose what you were carrying)</button>
       </div>
     </section>
 

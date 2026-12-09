@@ -15,6 +15,16 @@ A browser voxel world where every block is a real material. It is meant to grow 
 - Saves to IndexedDB automatically.
 - Adaptive render distance that aims to hold 60 fps, a performance HUD (F3) and a 30-second benchmark (`?bench`).
 
+## v0.2: bits, textures and survival
+- **Bits.** Any block can split into 16×16×16 bits (6.25 cm each) once you break or carve it. Untouched terrain stays as cheap 1 m blocks, so only the blocks you work on cost extra. Change the cube size with `[` `]`: 1, 2, 4, 8 or 16 bits.
+- **Textures.** Every material's 16×16 texture is generated in code: granite crystals, sedimentary bands, tree rings, ore veins, and so on. There is one texel per bit, so carved surfaces line up with the pattern. Lava glows.
+- **Survival with no recipes.** A tool is whatever you carve, named and rated by its shape and material (`src/game/items.ts`): hammerstone, blade, hand axe, digging stick, club, spade.
+  - Hardness follows the real Mohs rules: a tool has to be harder than what it cuts, and hammerstones crush rock.
+  - Loose sticks and cobbles lie on the ground to get you started. Pick them up with F. A piece still joined to the same material is "attached" until you carve it free.
+- **Real mass.** The inventory is measured in kg and you can carry 80 kg at most.
+- **Damage.** You take damage from falls (above 7 m/s), drowning (45 s of breath), lava and suffocation.
+- **Movement.** You can walk up steps of up to 56 cm.
+
 ## Develop
 ```sh
 npm install

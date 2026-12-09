@@ -1,42 +1,74 @@
 import * as THREE from "three";
-import type { MeshBuffers } from "../mesh/mesher";
+import { matId } from "../../chem/materials";
+import { meshBits, type MeshBuffers } from "../mesh/mesher";
+import { buildTextureArray, TEX } from "./textures";
 import type { MeshSink } from "../world/world";
 import { CS } from "../world/constants";
 
 /**
- * Adds cheap procedural "texture" to flat-coloured voxel faces. Each voxel
- * gets its own brightness, and an 8×8 grid of texels on each face gets a
- * finer variation, all hashed from world position. This means no texture
- * atlas is needed, and greedy-merged quads still look like separate blocks.
+ * Voxel material: Lambert lighting plus textures from a procedural texture
+ * array. UVs come from the object-space position, so one texel always
+ * covers one bit (1/16 m), whether the face belongs to a whole block, a
+ * split block or a held piece. Each vertex carries its texture layer.
  */
-function patchVoxelShader(mat: THREE.Material) {
+export function makeVoxelMaterial(tex: THREE.DataArrayTexture, translucent: boolean): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial(
+    translucent ? { transparent: true, depthWrite: false, side: THREE.DoubleSide } : {},
+  );
+  const lava = matId("lava") * 3;
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTex = { value: tex };
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWPos;\nvarying vec3 vONrm;")
-      .replace(
-        "#include <worldpos_vertex>",
-        "#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvONrm = normal;",
-      );
+      .replace("#include <common>", "#include <common>\nattribute float layer;\nflat varying float vLayer;\nvarying vec3 vObjPos;\nvarying vec3 vONrm;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLayer = layer;\nvObjPos = position;\nvONrm = normal;");
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         `#include <common>
-varying vec3 vWPos;
+uniform highp sampler2DArray uTex;
+flat varying float vLayer;
+varying vec3 vObjPos;
 varying vec3 vONrm;
-float vhash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }`,
+vec4 voxelTexel;`,
       )
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
 {
-  vec3 inside = vWPos - vONrm * 0.01;
-  vec3 cell = floor(inside);
-  vec3 texel = floor(inside * 8.0);
-  float v = 0.92 + 0.08 * vhash(cell) + 0.10 * (vhash(texel) - 0.5);
-  diffuseColor.rgb *= v;
+  vec3 p = vObjPos - vONrm * 0.001;
+  vec2 uv = abs(vONrm.y) > 0.5 ? p.xz : (abs(vONrm.x) > 0.5 ? p.zy : p.xy);
+  voxelTexel = textureGrad(uTex, vec3(fract(uv), vLayer), dFdx(uv), dFdy(uv));
+  diffuseColor.rgb *= voxelTexel.rgb;
+  ${translucent ? "diffuseColor.a *= voxelTexel.a;" : ""}
 }`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+if (vLayer >= ${lava.toFixed(1)} && vLayer < ${(lava + 3).toFixed(1)}) totalEmissiveRadiance += voxelTexel.rgb * 0.95;`,
       );
   };
+  return mat;
+}
+
+export function makeTextureArray(): THREE.DataArrayTexture {
+  const data = buildTextureArray();
+  const t = new THREE.DataArrayTexture(data, TEX, TEX, data.length / (TEX * TEX * 4));
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.NearestMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+
+export function geometryFrom(b: MeshBuffers): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(b.positions, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(b.normals, 3, false));
+  g.setAttribute("layer", new THREE.BufferAttribute(b.layers, 1, false));
+  g.setIndex(new THREE.BufferAttribute(b.indices, 1));
+  return g;
 }
 
 interface ChunkObj {
@@ -48,7 +80,15 @@ export class Renderer implements MeshSink {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
+  readonly tex: THREE.DataArrayTexture;
   private opaqueMat: THREE.MeshLambertMaterial;
+  /** First-person view of whatever the player is holding, drawn on top of the world. */
+  private viewScene = new THREE.Scene();
+  private viewCam: THREE.PerspectiveCamera;
+  private viewLight: THREE.HemisphereLight;
+  private viewHolder = new THREE.Group();
+  private viewKey = "";
+  private swing = 0;
   private transMat: THREE.MeshLambertMaterial;
   private chunks = new Map<string, ChunkObj>();
   private sun = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -69,10 +109,14 @@ export class Renderer implements MeshSink {
     this.scene.fog = this.fog;
     this.scene.background = new THREE.Color(0x9cc7ef);
 
-    this.opaqueMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    patchVoxelShader(this.opaqueMat);
-    this.transMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-    patchVoxelShader(this.transMat);
+    this.tex = makeTextureArray();
+    this.opaqueMat = makeVoxelMaterial(this.tex, false);
+    this.transMat = makeVoxelMaterial(this.tex, true);
+    this.viewCam = new THREE.PerspectiveCamera(60, 1, 0.01, 10);
+    const vl = new THREE.DirectionalLight(0xffffff, 1.6);
+    vl.position.set(0.4, 1, 0.6);
+    this.viewLight = new THREE.HemisphereLight(0xffffff, 0x777777, 1.2);
+    this.viewScene.add(vl, this.viewLight, this.viewHolder);
 
     this.scene.add(this.hemi, this.sun, this.sun.target);
     this.sunDisc = new THREE.Mesh(new THREE.CircleGeometry(18, 24), new THREE.MeshBasicMaterial({ color: 0xfff3c4, fog: false }));
@@ -100,6 +144,53 @@ export class Renderer implements MeshSink {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.viewCam.aspect = w / h;
+    this.viewCam.updateProjectionMatrix();
+  }
+
+  /** Wraps the cursor box around the bit cube that the next action will affect. */
+  setHighlight(x: number, y: number, z: number, size: number) {
+    this.highlight.visible = true;
+    this.highlight.scale.setScalar(size);
+    this.highlight.position.set(x + size / 2, y + size / 2, z + size / 2);
+  }
+
+  /**
+   * Shows what's in the player's hand. `key` changes only when the item
+   * does, so the mesh is rebuilt only then. `bits` is a 16³ grid, or null
+   * for an empty hand.
+   */
+  setHeld(key: string, bits: Uint16Array | null, scale: number, offset: [number, number, number]) {
+    if (key === this.viewKey) return;
+    this.viewKey = key;
+    for (const c of [...this.viewHolder.children]) {
+      this.viewHolder.remove(c);
+      c.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.geometry.dispose();
+      });
+    }
+    if (!bits) {
+      const hand = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.34), new THREE.MeshLambertMaterial({ color: 0xc99a78 }));
+      hand.position.set(0, -0.02, 0.05);
+      this.viewHolder.add(hand);
+      return;
+    }
+    const m = meshBits(bits);
+    for (const [b, mat] of [[m.opaque, this.opaqueMat], [m.translucent, this.transMat]] as const) {
+      if (!b.quads) continue;
+      const mesh = new THREE.Mesh(geometryFrom(b), mat);
+      mesh.scale.setScalar(scale);
+      mesh.position.set(offset[0] * scale, offset[1] * scale, offset[2] * scale);
+      const pivot = new THREE.Group();
+      pivot.rotation.set(0.3, -0.6, 0.15);
+      pivot.add(mesh);
+      this.viewHolder.add(pivot);
+    }
+  }
+
+  /** Starts a swing animation (mining or placing). */
+  swingHand() {
+    this.swing = 1;
   }
 
   setRenderDistance(chunks: number) {
@@ -112,11 +203,7 @@ export class Renderer implements MeshSink {
 
   private makeMesh(b: MeshBuffers, mat: THREE.Material): THREE.Mesh | undefined {
     if (b.quads === 0) return undefined;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(b.positions, 3));
-    g.setAttribute("normal", new THREE.BufferAttribute(b.normals, 3, false));
-    g.setAttribute("color", new THREE.BufferAttribute(b.colors, 4, true));
-    g.setIndex(new THREE.BufferAttribute(b.indices, 1));
+    const g = geometryFrom(b);
     g.boundingBox = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(CS, CS, CS));
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(CS / 2, CS / 2, CS / 2), CS * 0.8661);
     const m = new THREE.Mesh(g, mat);
@@ -152,9 +239,11 @@ export class Renderer implements MeshSink {
     for (const k of [...this.chunks.keys()]) this.removeChunkMesh(k);
   }
 
-  showBreakProgress(x: number, y: number, z: number, progress: number) {
+  /** Darkens the cube being worked on as progress goes from 0 to 1. */
+  showBreakProgress(x: number, y: number, z: number, size: number, progress: number) {
     this.crack.visible = progress > 0;
-    this.crack.position.set(x + 0.5, y + 0.5, z + 0.5);
+    this.crack.scale.setScalar(size);
+    this.crack.position.set(x + size / 2, y + size / 2, z + size / 2);
     (this.crack.material as THREE.MeshBasicMaterial).opacity = Math.min(0.6, progress * 0.6);
   }
 
@@ -196,8 +285,19 @@ export class Renderer implements MeshSink {
     this.moonDisc.lookAt(cam);
   }
 
-  render() {
+  render(dt = 0.016, walkPhase = 0) {
+    this.renderer.autoClear = true;
     this.renderer.render(this.scene, this.camera);
+    // The held item goes on top, with its own depth buffer so it never clips into walls.
+    this.swing = Math.max(0, this.swing - dt * 4);
+    const s = Math.sin(this.swing * Math.PI);
+    const bob = Math.sin(walkPhase) * 0.012;
+    this.viewHolder.position.set(0.32, -0.3 + bob - s * 0.08, -0.55 + s * 0.12);
+    this.viewHolder.rotation.set(-s * 0.9, 0, 0);
+    this.viewLight.intensity = 0.3 + this.hemi.intensity;
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+    this.renderer.render(this.viewScene, this.viewCam);
   }
 
   get info() {

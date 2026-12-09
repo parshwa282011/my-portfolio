@@ -15,3 +15,13 @@ export const P = CS + 2;
 export const pidx = (x: number, y: number, z: number) => x + 1 + P * (z + 1) + P * P * (y + 1);
 
 export const chunkKey = (cx: number, cy: number, cz: number) => `${cx},${cy},${cz}`;
+
+/** Each block can be split into BITS³ "bits" of 1/16 m = 6.25 cm once it is broken or carved. */
+export const BITS = 16;
+export const BITS3 = BITS * BITS * BITS;
+/** Bit index inside a block: x fastest, then z, then y. */
+export const bidx = (x: number, y: number, z: number) => x + (z << 4) + (y << 8);
+/** Marker the mesher uses for "this block is split into bits". It is never stored in chunk data. */
+export const DETAIL = 0xffff;
+/** Volume of one bit in m³. */
+export const BIT_VOLUME = 1 / BITS3;
