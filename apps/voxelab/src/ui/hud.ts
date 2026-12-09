@@ -1,4 +1,5 @@
 import { MATERIALS, kelvinToC, type Material } from "../chem/materials";
+import type { JournalEntry } from "../game/journal";
 import { CARRY_COMFORT, CARRY_MAX, formatKg, itemName, type Inventory, type Item } from "../game/items";
 import { TEX, buildTextureArray } from "../engine/render/textures";
 
@@ -61,9 +62,40 @@ export class Hud {
     $("vitals").hidden = !survival;
   }
 
-  setMode(mode: "creative" | "survival", brush: number) {
+  setMode(mode: "creative" | "survival", brush: number, simSpeed = 1) {
     const size = brush === 16 ? "whole block (1 m)" : `${brush}-bit cube (${(brush * 6.25).toFixed(brush === 1 ? 2 : 1)} cm)`;
-    $("mode").textContent = `${mode === "creative" ? "Creative" : "Survival"} · ${size} · [ ] to resize`;
+    const speed = mode === "creative" ? ` · time ×${simSpeed} (T)` : "";
+    $("mode").textContent = `${mode === "creative" ? "Creative" : "Survival"} · ${size} · [ ] to resize${speed}`;
+  }
+
+  /** The air at your head: temperature and the gases that matter for breathing. */
+  setAirInfo(T: number, o2: number, co2: number, co: number) {
+    const el = $("airinfo");
+    const ppm = co * 1e6;
+    const bad = o2 < 0.16 || ppm > 800 || co2 > 0.05 || T > 333;
+    el.classList.toggle("bad", bad);
+    el.innerHTML =
+      `<b>${kelvinToC(T)}</b> · O₂ ${(o2 * 100).toFixed(1)} % · CO₂ ${co2 < 0.01 ? (co2 * 1e6).toFixed(0) + " ppm" : (co2 * 100).toFixed(1) + " %"}` +
+      (ppm >= 1 ? ` · CO ${ppm.toFixed(0)} ppm` : "");
+  }
+
+  discovery(title: string, count: number) {
+    this.toast(`New discovery: ${title}. Press J for the journal (${count} found).`, 4000);
+  }
+
+  openJournal(entries: JournalEntry[]) {
+    const list = $("journal-list");
+    list.innerHTML = entries.length
+      ? entries
+          .slice()
+          .reverse()
+          .map(
+            (e) => `<article class="entry"><h3>${e.title}</h3>${e.equation ? `<div class="eq">${e.equation}</div>` : ""}<p>${e.text}</p></article>`,
+          )
+          .join("")
+      : `<p class="empty">Nothing yet. Light a fire, melt something, heat limestone, leave iron out in the rain… every reaction you see happen near you is written down here, with the real chemistry behind it.</p>`;
+    $("journal-count").textContent = `${entries.length} discover${entries.length === 1 ? "y" : "ies"}`;
+    $("journal").hidden = false;
   }
 
   setVitals(health: number, breath: number, showBreath: boolean, kg: number) {
@@ -82,7 +114,12 @@ export class Hud {
     f.classList.add("on");
   }
 
-  showInspector(m: Material | null, pos?: [number, number, number], work?: { tool: string; ok: boolean; reason?: string } | null) {
+  showInspector(
+    m: Material | null,
+    pos?: [number, number, number],
+    work?: { tool: string; ok: boolean; reason?: string } | null,
+    live: [string, string][] = [],
+  ) {
     if (!m) {
       this.inspector.hidden = true;
       return;
@@ -97,6 +134,7 @@ export class Hud {
       <div class="ititle"><span class="sw" style="background-image:url(${swatch(m.id)})"></span>${m.name}</div>
       <div class="formula">${m.formula}</div>
       ${workLine}
+      ${live.length ? `<table class="live">${live.map(([k, v]) => row(k, v)).join("")}</table>` : ""}
       <table>
         ${row("Type", m.category)}
         ${row("Density", `${m.density.toLocaleString()} kg/m³ · ${formatKg(m.density / 4096)} per bit`)}

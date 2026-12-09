@@ -1,10 +1,14 @@
-import { AIR, LIQUID, MATERIALS, SOLID, matId } from "../chem/materials";
+import { AIR, LIQUID, MATERIALS, SOLID, kelvinToC, matId } from "../chem/materials";
+import { G } from "../chem/gases";
+import { REACTION_BY_ID } from "../chem/reactions";
+import { Simulation, type SimWorld } from "../sim/sim";
+import { Journal } from "./journal";
 import { overlapsCube, type SolidQuery } from "../engine/physics/collide";
 import { raycast, type RayHit } from "../engine/physics/raycast";
 import { Renderer } from "../engine/render/renderer";
 import { BITS, BITS3, SEA_LEVEL, bidx } from "../engine/world/constants";
 import { WorldGen } from "../engine/world/worldgen";
-import { World } from "../engine/world/world";
+import { World, dominant } from "../engine/world/world";
 import { Hud } from "../ui/hud";
 import { Input } from "./input";
 import {
@@ -21,8 +25,13 @@ const BRUSHES = [1, 2, 4, 8, 16];
 const MAX_HEALTH = 100;
 /** Breath-hold time for a healthy adult who isn't trained for it. */
 const MAX_BREATH = 45;
+/** The simulation runs at a fixed 20 steps per second. */
+const SIM_DT = 0.05;
+const SIM_SPEEDS = [1, 10, 100, 1000];
+/** Rubbing a stick into dry wood takes a while. */
+const DRILL_SECONDS = 15;
 
-export const DEFAULT_HOTBAR = ["granite", "dirt", "sand", "oak_log", "glass", "water", "limestone", "flint", "iron"].map(matId);
+export const DEFAULT_HOTBAR = ["granite", "sand", "oak_log", "limestone", "water", "charcoal", "hematite", "ice", "thermite"].map(matId);
 
 export type Mode = "creative" | "survival";
 
@@ -46,6 +55,15 @@ export class Game {
   readonly input: Input;
   readonly hud = new Hud();
   readonly inventory = new Inventory();
+  readonly sim: Simulation;
+  readonly journal = new Journal();
+  simSpeed = 1;
+  private simAcc = 0;
+  private simWriting = false;
+  private drill = { key: "", t: 0 };
+  private probe: RayHit | null = null;
+  private colTemp = new Map<number, number>();
+  private airInfoTimer = 0;
   private gen: WorldGen;
   mode: Mode;
   selected = 0;
@@ -77,6 +95,7 @@ export class Game {
     this.input = new Input(canvas);
     this.gen = new WorldGen(opts.seed);
     this.world = new World(opts.seed, this.renderer);
+    this.sim = new Simulation(this.simWorld());
     this.maxRenderDistance = opts.renderDistance;
     this.autoRenderDistance = opts.autoRenderDistance;
     this.setRenderDistance(opts.renderDistance);
@@ -95,6 +114,9 @@ export class Game {
       this.mode = s.mode;
       this.health = s.health ?? MAX_HEALTH;
       this.brush = s.brush ?? (this.mode === "creative" ? 16 : 2);
+      if (s.sim) this.sim.load(s.sim);
+      this.journal.load(s.journal);
+      this.simSpeed = s.simSpeed ?? 1;
       if (s.inventory) this.inventory.slots = s.inventory;
       else if (s.hotbar) s.hotbar.forEach((id, i) => (this.inventory.slots[i] = { kind: "material", id, kg: 1000 }));
       this.spawned = true;
@@ -111,6 +133,10 @@ export class Game {
       this.spawned = true;
       this.bench = { t: 0, frames: [], started: false };
     }
+    // Player edits wake the simulation around them. (The simulation's own writes don't need to.)
+    this.world.onChange = (x, y, z) => {
+      if (!this.simWriting) this.sim.wake(x, y, z);
+    };
     this.refreshHud();
 
     document.addEventListener("pointerlockchange", () => {
@@ -118,6 +144,35 @@ export class Game {
     });
     window.addEventListener("pagehide", () => void this.save());
     requestAnimationFrame(this.frame);
+  }
+
+  /** What the simulation sees of the world. */
+  private simWorld(): SimWorld {
+    const lava = matId("lava");
+    return {
+      id: (x, y, z) => {
+        const b = this.world.getBlock(x, y, z);
+        return typeof b === "number" ? b : dominant(b);
+      },
+      isSplit: (x, y, z) => typeof this.world.getBlock(x, y, z) !== "number",
+      level: (x, y, z) => this.world.getLevel(x, y, z),
+      set: (x, y, z, id, level = 1) => void this.world.simSet(x, y, z, id, level),
+      setBits: (x, y, z, bits) => void this.world.simSetBits(x, y, z, bits),
+      ambientT: (x, _y, z, id) => (id === lava ? 1473 : this.ambientT(x, z)),
+      seaLevel: SEA_LEVEL,
+    };
+  }
+
+  /** Local climate: about 12 °C on average, colder in tundra and on mountains, warmer in deserts. */
+  private ambientT(x: number, z: number): number {
+    const k = (x + 32768) * 65536 + (z + 32768);
+    let t = this.colTemp.get(k);
+    if (t === undefined) {
+      if (this.colTemp.size > 50000) this.colTemp.clear();
+      t = Math.max(250, Math.min(310, 285 + 25 * this.gen.column(x, z).temp));
+      this.colTemp.set(k, t);
+    }
+    return t;
   }
 
   private fillCreativeHotbar() {
@@ -170,12 +225,13 @@ export class Game {
       this.health = MAX_HEALTH;
     } else this.player.flying = false;
     this.brush = m === "creative" ? 16 : Math.min(this.brush, 4);
+    if (m === "survival") this.simSpeed = 1;
     this.refreshHud();
   }
 
   refreshHud() {
     this.hud.renderHotbar(this.inventory.slots.slice(0, 9), this.selected, this.mode);
-    this.hud.setMode(this.mode, this.brush);
+    this.hud.setMode(this.mode, this.brush, this.simSpeed);
     const it = this.heldItem;
     if (!it) this.renderer.setHeld("hand", null, 1, [0, 0, 0]);
     else if (it.kind === "material") {
@@ -202,7 +258,7 @@ export class Game {
     if (this.opts.bench || !this.spawned || this.dead) return;
     const b = this.player.box;
     await writeSave({
-      version: 2,
+      version: 3,
       seed: this.opts.seed,
       seedText: this.opts.seedText,
       player: { x: b.x, y: b.y, z: b.z, yaw: this.player.yaw, pitch: this.player.pitch, flying: this.player.flying },
@@ -212,6 +268,9 @@ export class Game {
       health: this.health,
       brush: this.brush,
       edits: this.world.serializeEdits(),
+      sim: this.sim.serialize(),
+      journal: this.journal.serialize(),
+      simSpeed: this.simSpeed,
       savedAt: Date.now(),
     });
   }
@@ -229,11 +288,30 @@ export class Game {
 
     if (!this.spawned && ready) {
       // Drop the player onto the real surface.
-      let y = 190;
-      // Skip down through air and tree canopies, so nobody spawns on top of a tree.
+      // Skip down through air and tree canopies, so nobody spawns on top of a
+      // tree, and look nearby for a spot with headroom (not under low leaves).
       const skip = new Set([AIR, matId("oak_leaves"), matId("spruce_leaves"), matId("oak_log"), matId("spruce_log")]);
-      while (y > 1 && skip.has(this.world.getVoxel(Math.floor(b.x), y, Math.floor(b.z)))) y--;
-      b.y = y + 1;
+      const x0 = Math.floor(b.x), z0 = Math.floor(b.z);
+      let best: [number, number, number] | null = null;
+      for (let r = 0; r <= 6 && !best; r++)
+        for (let dx = -r; dx <= r && !best; dx++)
+          for (let dz = -r; dz <= r && !best; dz++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+            const x = x0 + dx, z = z0 + dz;
+            let y = 190;
+            while (y > 1 && skip.has(this.world.getVoxel(x, y, z))) y--;
+            if (LIQUID[this.world.getVoxel(x, y, z)]) continue;
+            if (this.world.getVoxel(x, y + 1, z) === AIR && this.world.getVoxel(x, y + 2, z) === AIR) best = [x, y, z];
+          }
+      if (best) {
+        b.x = best[0] + 0.5;
+        b.z = best[2] + 0.5;
+        b.y = best[1] + 1;
+      } else {
+        let y = 190;
+        while (y > 1 && skip.has(this.world.getVoxel(x0, y, z0))) y--;
+        b.y = y + 1;
+      }
       this.spawned = true;
     }
     document.getElementById("loading")!.hidden = ready;
@@ -247,6 +325,7 @@ export class Game {
     if (!this.paused) this.time = (this.time + dt / DAY_SECONDS) % 1;
     const moving = Math.hypot(this.player.vel[0], this.player.vel[2]);
     if (this.player.onGround) this.walkPhase += moving * dt * 2.2;
+    if (!this.paused) this.updateEffects(dt);
     this.updateCamera();
     this.renderer.setTimeOfDay(this.time, this.player.headInWater);
     this.renderer.render(dt, this.walkPhase);
@@ -271,6 +350,7 @@ export class Game {
       this.player.speedFactor = survival ? this.inventory.speedFactor : 1;
       this.player.update(dt, inp, this.bit, this.solidQuery, !survival, nowS);
     }
+    this.stepSim(dt);
     if (survival) this.survivalTick(dt);
     else this.player.landingSpeed = 0;
     if (this.dead) return;
@@ -280,7 +360,7 @@ export class Game {
     if (inp.pressed.has("BracketLeft") || inp.pressed.has("BracketRight")) {
       const i = BRUSHES.indexOf(this.brush) + (inp.pressed.has("BracketRight") ? 1 : -1);
       this.brush = BRUSHES[Math.max(0, Math.min(BRUSHES.length - 1, i))];
-      this.hud.setMode(this.mode, this.brush);
+      this.hud.setMode(this.mode, this.brush, this.simSpeed);
       this.toast(`Cube size ${this.brush} bit${this.brush > 1 ? "s" : ""} (${(this.brush * 6.25).toFixed(this.brush === 1 ? 2 : 1)} cm)`);
     }
     if (inp.pressed.has("F3")) this.hud.perfVisible = !this.hud.perfVisible;
@@ -288,6 +368,17 @@ export class Game {
       this.toast(`Dropped ${itemName(this.heldItem)}`);
       this.inventory.slots[this.selected] = null;
       this.refreshHud();
+    }
+    if (inp.pressed.has("KeyT") && !survival) {
+      this.simSpeed = SIM_SPEEDS[(SIM_SPEEDS.indexOf(this.simSpeed) + 1) % SIM_SPEEDS.length];
+      this.hud.setMode(this.mode, this.brush, this.simSpeed);
+      this.toast(this.simSpeed === 1 ? "Heat and chemistry run in real time" : `Heat and chemistry run ${this.simSpeed}× faster than real time`);
+    }
+    if (inp.pressed.has("KeyJ")) {
+      this.input.unlock();
+      this.paused = true;
+      this.hud.openJournal(this.journal.serialize());
+      return;
     }
     if (inp.pressed.has("KeyE")) {
       this.input.unlock();
@@ -325,9 +416,87 @@ export class Game {
       this.breath = Math.max(0, this.breath - dt);
       if (this.breath === 0) this.damage(10 * dt, "drowned");
     } else this.breath = Math.min(MAX_BREATH, this.breath + dt * 6);
-    if (headMat > 0 && SOLID[headMat]) this.damage(8 * dt, `suffocated inside ${MATERIALS[headMat].name.toLowerCase()}`);
+    // A leaf canopy is mostly air: you can breathe in it.
+    if (headMat > 0 && SOLID[headMat] && MATERIALS[headMat].density > 100) this.damage(8 * dt, `suffocated inside ${MATERIALS[headMat].name.toLowerCase()}`);
+    this.airHazards(dt);
     if (this.sinceDamage > 6) this.health = Math.min(MAX_HEALTH, this.health + dt * 0.5);
     this.hud.setVitals(this.health / MAX_HEALTH, this.breath / MAX_BREATH, p.headInWater || this.breath < MAX_BREATH, this.inventory.totalKg);
+  }
+
+  /**
+   * The air you breathe and the heat around you. Thresholds follow
+   * occupational-safety figures, sped up so they matter within a game:
+   * below about 16 % O₂ judgement fails and below 10 % you pass out; CO
+   * binds haemoglobin 200× more tightly than O₂; CO₂ above 5 % is toxic;
+   * and air above about 60 °C scalds the airway.
+   */
+  private airHazards(dt: number) {
+    const p = this.player;
+    const [ex, ey, ez] = p.eye.map(Math.floor);
+    const f = this.sim.gasFractions(ex, ey, ez);
+    const airT = this.sim.T(ex, ey, ez);
+    const o2 = f[G.O2], co = f[G.CO] * 1e6, co2 = f[G.CO2];
+    if (!p.headInWater) {
+      if (o2 < 0.1) {
+        this.breath = Math.max(0, this.breath - 2 * dt);
+        if (this.breath === 0) this.damage(10 * dt, `suffocated: the air had only ${(o2 * 100).toFixed(1)} % oxygen`);
+      } else if (o2 < 0.16) this.damage((0.16 - o2) * 25 * dt, `suffocated in thin air (${(o2 * 100).toFixed(1)} % oxygen)`);
+    }
+    if (co > 800) this.damage(((co - 800) / 1000) * 0.15 * dt, `died of carbon monoxide poisoning (${co.toFixed(0)} ppm)`);
+    if (co2 > 0.05) this.damage((co2 - 0.05) * 40 * dt, `died of carbon dioxide poisoning (${(co2 * 100).toFixed(1)} % CO₂)`);
+    if (airT > 333) this.damage(((airT - 333) / 20) * dt, `burned by ${kelvinToC(airT)} air`);
+    // Standing on something hot (lava is handled separately).
+    const fx = Math.floor(p.box.x), fy = Math.floor(p.box.y - 0.05), fz = Math.floor(p.box.z);
+    const under = this.world.getVoxel(fx, fy, fz);
+    if (under !== matId("lava")) {
+      const T = this.sim.get(fx, fy, fz)?.T ?? 0;
+      if (T > 330) this.damage(((T - 330) / 40) * dt, `burned standing on ${kelvinToC(T)} ${MATERIALS[under].name.toLowerCase()}`);
+    }
+  }
+
+  /** Advances the simulation at a fixed rate and turns its events into journal discoveries. */
+  private stepSim(dt: number) {
+    this.sim.speed = this.mode === "creative" ? this.simSpeed : 1;
+    this.simAcc += dt;
+    let steps = 0;
+    while (this.simAcc >= SIM_DT && steps < 3) {
+      this.simWriting = true;
+      try {
+        this.sim.tick(SIM_DT);
+      } finally {
+        this.simWriting = false;
+      }
+      this.simAcc -= SIM_DT;
+      steps++;
+    }
+    if (steps === 3) this.simAcc = 0; // fell behind; drop time rather than spiral
+    const b = this.player.box;
+    for (const e of this.sim.events) {
+      // Only things that happen near you count as your discoveries.
+      if (Math.abs(e.x - b.x) > 40 || Math.abs(e.y - b.y) > 40 || Math.abs(e.z - b.z) > 40) continue;
+      const entry = this.journal.record(e);
+      if (entry) this.hud.discovery(entry.title, this.journal.entries.size);
+    }
+    this.sim.events = [];
+
+    this.airInfoTimer -= dt;
+    if (this.airInfoTimer <= 0) {
+      this.airInfoTimer = 0.25;
+      const [ex, ey, ez] = this.player.eye.map(Math.floor);
+      const f = this.sim.gasFractions(ex, ey, ez);
+      this.hud.setAirInfo(this.sim.T(ex, ey, ez), f[G.O2], f[G.CO2], f[G.CO]);
+    }
+  }
+
+  /** Glow over hot blocks, flames, smoke and steam near the player. */
+  private updateEffects(dt: number) {
+    const b = this.player.box;
+    const hot: [number, number, number, number, boolean, number][] = [];
+    for (const c of this.sim.hotCells()) {
+      if (Math.abs(c.x - b.x) > 64 || Math.abs(c.z - b.z) > 64 || Math.abs(c.y - b.y) > 64) continue;
+      hot.push([c.x, c.y, c.z, c.T, c.burning, LIQUID[c.mat] ? this.world.getLevel(c.x, c.y, c.z) : 1]);
+    }
+    this.renderer.effects.update(dt, hot, this.sim.boiling);
   }
 
   private damage(amount: number, cause: string) {
@@ -393,7 +562,9 @@ export class Game {
     const eye = p.eye;
     const o: [number, number, number] = [eye[0] * BITS, eye[1] * BITS, eye[2] * BITS];
     this.target = raycast(this.bit, o, p.look, REACH * BITS, (id) => id !== AIR && !LIQUID[id]);
+    this.probe = raycast(this.bit, o, p.look, REACH * BITS, (id) => id !== AIR);
     const t = this.target;
+    this.devices(dt);
     const inp = this.input;
     const survival = this.mode === "survival";
     const held = this.heldItem;
@@ -411,7 +582,15 @@ export class Game {
     this.renderer.setHighlight(cx / BITS, cy / BITS, cz / BITS, size / BITS);
     const mat = MATERIALS[t.id];
     const wr = workRate(survival ? tool : null, mat);
-    this.hud.showInspector(mat, [t.x >> 4, t.y >> 4, t.z >> 4], survival ? { tool: tool?.name ?? "Bare hands", ok: wr.ok, reason: wr.reason } : null);
+    const pr = this.probe && this.probe.id > 0 ? this.probe : t;
+    const sameAsTarget = pr.x === t.x && pr.y === t.y && pr.z === t.z;
+    const pm = MATERIALS[pr.id];
+    this.hud.showInspector(
+      pm,
+      [pr.x >> 4, pr.y >> 4, pr.z >> 4],
+      survival && sameAsTarget ? { tool: tool?.name ?? "Bare hands", ok: wr.ok, reason: wr.reason } : null,
+      this.simRows(pr.x >> 4, pr.y >> 4, pr.z >> 4),
+    );
 
     // Break / carve
     if (inp.mouseDown[0]) {
@@ -455,8 +634,25 @@ export class Game {
       this.renderer.showBreakProgress(0, 0, 0, 1, 0);
     }
 
+    // Survival fire drill: spin a stick against dry wood or leaves.
+    const drilling =
+      survival && held?.kind === "piece" && held.tool.type === "stick" && this.sim.flammable(t.id) && !this.sim.get(t.x >> 4, t.y >> 4, t.z >> 4)?.burning;
+    if (drilling && inp.mouseDown[2]) {
+      const key = `${t.x >> 4},${t.y >> 4},${t.z >> 4}`;
+      if (key !== this.drill.key) this.drill = { key, t: 0 };
+      this.drill.t += dt;
+      if (Math.floor(this.drill.t * 3) !== Math.floor((this.drill.t - dt) * 3)) this.renderer.swingHand();
+      this.toast(`Spinning the stick to make an ember… ${Math.min(100, Math.round((this.drill.t / DRILL_SECONDS) * 100))} %`);
+      if (!inp.mouseDown[0]) this.renderer.showBreakProgress(t.x >> 4, t.y >> 4, t.z >> 4, 1, Math.min(1, this.drill.t / DRILL_SECONDS));
+      if (this.drill.t >= DRILL_SECONDS) {
+        this.drill = { key: "", t: 0 };
+        if (this.sim.ignite(t.x >> 4, t.y >> 4, t.z >> 4)) this.toast(`The ember caught. The ${mat.name.toLowerCase()} is on fire!`);
+        else this.toast("It won't catch here: drill into a whole (uncarved) block with fresh air around it.");
+      }
+    } else if (this.drill.key) this.drill = { key: "", t: 0 };
+
     // Place
-    if (inp.mousePressed[2] && held) {
+    if (inp.mousePressed[2] && held && !drilling) {
       if (held.kind === "material") this.placeMaterial(t, held);
       else this.placePiece(t, held);
     }
@@ -464,6 +660,47 @@ export class Game {
     if (inp.pressed.has("KeyF")) this.pickUp(t);
     // Creative: copy the material you're looking at
     if (inp.mousePressed[1] && !survival) this.pickMaterial(t.id);
+  }
+
+  /** The simulation's view of a block, for the inspector. */
+  private simRows(x: number, y: number, z: number): [string, string][] {
+    const rows: [string, string][] = [];
+    const c = this.sim.get(x, y, z);
+    if (this.world.getBlock(x, y, z) instanceof Uint16Array) {
+      rows.push(["Temperature", `${kelvinToC(this.sim.T(x, y, z))} (carved blocks aren't heated yet)`]);
+      return rows;
+    }
+    rows.push(["Temperature", kelvinToC(this.sim.T(x, y, z))]);
+    const lvl = this.world.getLevel(x, y, z);
+    if (lvl < 0.999) rows.push(["Fill", `${Math.round(lvl * 100)} %`]);
+    if (c?.burning) rows.push(["Burning", `${c.fuel.toFixed(c.fuel < 10 ? 2 : 0)} kg of fuel left`]);
+    if (c?.rxn && c.progress > 0) {
+      const r = REACTION_BY_ID.get(c.rxn);
+      if (r) rows.push(["Reacting", `${r.name}: ${Math.round(c.progress * 100)} %<br><small>${r.equation}</small>`]);
+    }
+    return rows;
+  }
+
+  /** Creative tools: R lights a fire, hold G to heat (blowtorch), hold V to cool (liquid nitrogen). */
+  private devices(dt: number) {
+    if (this.mode !== "creative") return;
+    const inp = this.input;
+    const pr = this.probe;
+    const heat = inp.keys.has("KeyG"), cool = inp.keys.has("KeyV"), light = inp.pressed.has("KeyR");
+    if (!heat && !cool && !light) return;
+    if (!pr || pr.id <= 0) return;
+    const x = pr.x >> 4, y = pr.y >> 4, z = pr.z >> 4;
+    if (this.world.getBlock(x, y, z) instanceof Uint16Array) return this.toast("Carved blocks aren't simulated yet. Aim at a whole block.");
+    const name = MATERIALS[pr.id].name.toLowerCase();
+    if (light) {
+      if (!this.sim.flammable(pr.id)) this.toast(`${MATERIALS[pr.id].name} doesn't burn. Try wood, leaves, coal, charcoal or sulfur, or heat it with G.`);
+      else if (!this.sim.ignite(x, y, z)) this.toast(`There isn't enough oxygen around the ${name} for it to burn.`);
+      else this.toast(`Lit the ${name}.`);
+    }
+    if (heat || cool) {
+      const c = this.sim.shiftT(x, y, z, (heat ? 400 : -400) * dt);
+      if (c) this.toast(`${heat ? "Blowtorch" : "Liquid nitrogen"}: ${name} at ${kelvinToC(c.T)}`);
+    }
   }
 
   private placeMaterial(t: RayHit, held: Extract<Item, { kind: "material" }>) {
@@ -592,6 +829,7 @@ export class Game {
       `chunks ${s.loaded} loaded / ${s.meshed} meshed  queue ${s.pending}  workers ${this.world.pool.size} (${s.busy} busy)`,
       `split blocks ${s.split}  generate ${this.world.pool.stats.genMs.toFixed(1)} ms  mesh ${this.world.pool.stats.meshMs.toFixed(1)} ms per chunk`,
       `render distance ${this.world.renderDistance}${this.autoRenderDistance ? " (auto)" : ""}`,
+      `sim ${this.sim.stats.cells} cells  ${this.sim.stats.burning} burning  ${this.sim.stats.ms.toFixed(1)} ms/step  physics queue ${this.sim.stats.mech}  speed ×${this.sim.speed}`,
       `xyz ${b.x.toFixed(2)} ${b.y.toFixed(2)} ${b.z.toFixed(2)}  biome ${col.biome}`,
       `time ${String(Math.floor(hrs)).padStart(2, "0")}:${String(Math.floor((hrs % 1) * 60)).padStart(2, "0")}`,
     ]);

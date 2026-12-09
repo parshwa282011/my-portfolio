@@ -6,10 +6,16 @@ import { WorldGen } from "./world/worldgen";
 
 export type { PackedDetail };
 
+/** Partial liquid levels, by padded index. */
+export interface PackedLevels {
+  keys: Uint32Array;
+  values: Float32Array;
+}
+
 export type WorkerRequest =
   | { type: "init"; seed: number }
   | { type: "gen"; job: number; cx: number; cy: number; cz: number }
-  | { type: "mesh"; job: number; vox: Uint16Array; detail: PackedDetail };
+  | { type: "mesh"; job: number; vox: Uint16Array; detail: PackedDetail; levels: PackedLevels };
 
 export type WorkerResponse =
   | { type: "gen"; job: number; data: Uint16Array; detail: PackedDetail; ms: number }
@@ -29,7 +35,9 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
     const detail = packDetail(r.detail);
     post({ type: "gen", job: msg.job, data: r.data, detail, ms: performance.now() - t0 }, [r.data.buffer, detail.keys.buffer, detail.bits.buffer]);
   } else if (msg.type === "mesh") {
-    const { opaque, translucent } = meshChunk(msg.vox, unpackDetail(msg.detail));
+    const levels = new Map<number, number>();
+    for (let i = 0; i < msg.levels.keys.length; i++) levels.set(msg.levels.keys[i], msg.levels.values[i]);
+    const { opaque, translucent } = meshChunk(msg.vox, unpackDetail(msg.detail), levels);
     post({ type: "mesh", job: msg.job, opaque, translucent, ms: performance.now() - t0 }, [...buffers(opaque), ...buffers(translucent)]);
   }
 };

@@ -13,6 +13,12 @@ export interface Chunk {
   data: Uint16Array;
   /** Bit grids (16³) for blocks that have been broken into pieces, by voxel index. */
   detail: Map<number, Uint16Array>;
+  /** Fill level (0–1) of liquid blocks that aren't full, by voxel index. */
+  level: Map<number, number>;
+  /** When it was last meshed (ms), so simulation updates don't re-mesh it every tick. */
+  meshedAt: number;
+  /** A player edit is waiting, so re-mesh it right away. */
+  urgent: boolean;
   /** Increases on every change, so meshes from old data can be dropped. */
   version: number;
   meshedVersion: number;
@@ -24,8 +30,11 @@ export interface MeshSink {
   removeChunkMesh(key: string): void;
 }
 
-/** A player edit: either a whole material, or a bit grid (shared with the live chunk, so it stays current). */
-export type Edit = number | Uint16Array;
+/**
+ * A saved change to a block: a whole material, a bit grid (shared with the
+ * live chunk, so it stays current), or a liquid with a fill level.
+ */
+export type Edit = number | Uint16Array | { id: number; level: number };
 
 /** What a block query returns: -1 if not loaded, a material ID, or a bit grid. */
 export type BlockState = number | Uint16Array;
@@ -87,10 +96,34 @@ export class World {
 
   /** Replaces a whole block. Returns false if its chunk isn't loaded. */
   setVoxel(x: number, y: number, z: number, id: number): boolean {
-    return this.write(x, y, z, id);
+    return this.write(x, y, z, id, true);
   }
 
-  private write(x: number, y: number, z: number, v: Edit): boolean {
+  /** Called with every changed block position, so the simulation can wake up around it. */
+  onChange?: (x: number, y: number, z: number) => void;
+
+  /** Fill level of a liquid block (1 if full or not a liquid). */
+  getLevel(x: number, y: number, z: number): number {
+    if (y < 0 || y >= WORLD_H) return 1;
+    const cx = Math.floor(x / CS), cy = Math.floor(y / CS), cz = Math.floor(z / CS);
+    const c = this.chunkAt(cx, cy, cz);
+    return c?.level.get(vidx(x - cx * CS, y - cy * CS, z - cz * CS)) ?? 1;
+  }
+
+  /** A change made by the simulation: no instant re-mesh, and liquids can be partly full. */
+  simSet(x: number, y: number, z: number, id: number, level = 1): boolean {
+    return this.write(x, y, z, level < 0.999 ? { id, level } : id, false);
+  }
+
+  /** The simulation can split a block into bits too (ash left by a fire, salt crust from boiled brine). */
+  simSetBits(x: number, y: number, z: number, bits: Uint16Array): boolean {
+    const first = bits[0];
+    let uniform = true;
+    for (let i = 1; i < BITS3; i++) if (bits[i] !== first) { uniform = false; break; }
+    return this.write(x, y, z, uniform ? first : bits, false);
+  }
+
+  private write(x: number, y: number, z: number, v: Edit, urgent: boolean): boolean {
     if (y < 1 || y >= WORLD_H) return false;
     const cx = Math.floor(x / CS), cy = Math.floor(y / CS), cz = Math.floor(z / CS);
     const c = this.chunkAt(cx, cy, cz);
@@ -99,18 +132,28 @@ export class World {
     const i = vidx(lx, ly, lz);
     if (typeof v === "number") {
       c.detail.delete(i);
+      c.level.delete(i);
       c.data[i] = v;
-    } else {
+    } else if (v instanceof Uint16Array) {
       c.data[i] = AIR;
+      c.level.delete(i);
       c.detail.set(i, v);
+    } else {
+      c.detail.delete(i);
+      c.data[i] = v.id;
+      c.level.set(i, v.level);
     }
     c.version++;
+    if (urgent) c.urgent = true;
     let e = this.edits.get(c.key);
     if (!e) this.edits.set(c.key, (e = new Map()));
     e.set(i, v);
     const touch = (dx: number, dy: number, dz: number) => {
       const n = this.chunks.get(chunkKey(cx + dx, cy + dy, cz + dz));
-      if (n) n.version++;
+      if (n) {
+        n.version++;
+        if (urgent) n.urgent = true;
+      }
     };
     if (lx === 0) touch(-1, 0, 0);
     if (lx === CS - 1) touch(1, 0, 0);
@@ -118,6 +161,7 @@ export class World {
     if (ly === CS - 1) touch(0, 1, 0);
     if (lz === 0) touch(0, 0, -1);
     if (lz === CS - 1) touch(0, 0, 1);
+    this.onChange?.(x, y, z);
     return true;
   }
 
@@ -126,7 +170,7 @@ export class World {
     const first = bits[0];
     let uniform = true;
     for (let i = 1; i < BITS3; i++) if (bits[i] !== first) { uniform = false; break; }
-    return this.write(x, y, z, uniform ? first : bits);
+    return this.write(x, y, z, uniform ? first : bits, true);
   }
 
   /**
@@ -190,8 +234,11 @@ export class World {
 
     // 1. Re-mesh changed chunks first (player edits), then new ones, nearest first.
     const toMesh: Chunk[] = [];
+    const now = performance.now();
     for (const c of this.chunks.values()) {
       if (c.meshing || c.version === c.meshedVersion) continue;
+      // Simulation changes (flowing water, falling sand) re-mesh at most ~6 times a second per chunk.
+      if (c.meshedVersion >= 0 && !c.urgent && now - c.meshedAt < 160) continue;
       if (this.neighboursReady(c)) toMesh.push(c);
     }
     toMesh.sort((a, b) => this.priority(a) - this.priority(b));
@@ -239,7 +286,7 @@ export class World {
   private priority(c: Chunk): number {
     const dx = c.cx - this.center.cx, dz = c.cz - this.center.cz;
     // Chunks the player has edited go first, so breaking blocks feels instant.
-    return (c.meshedVersion >= 0 ? -1000 : 0) + dx * dx + dz * dz;
+    return (c.urgent ? -2000 : c.meshedVersion >= 0 ? -1000 : 0) + dx * dx + dz * dz;
   }
 
   private requestChunk(cx: number, cy: number, cz: number) {
@@ -251,18 +298,23 @@ export class World {
       const R = this.renderDistance + 2;
       if (dx * dx + dz * dz > R * R) return; // the player has moved away
       const detail = unpackDetail(r.detail);
+      const level = new Map<number, number>();
       const e = this.edits.get(key);
       if (e)
         for (const [i, v] of e) {
           if (typeof v === "number") {
             r.data[i] = v;
             detail.delete(i);
-          } else {
+          } else if (v instanceof Uint16Array) {
             r.data[i] = AIR;
             detail.set(i, v);
+          } else {
+            r.data[i] = v.id;
+            detail.delete(i);
+            level.set(i, v.level);
           }
         }
-      this.chunks.set(key, { cx, cy, cz, key, data: r.data, detail, version: 0, meshedVersion: -1, meshing: false });
+      this.chunks.set(key, { cx, cy, cz, key, data: r.data, detail, level, version: 0, meshedVersion: -1, meshing: false, meshedAt: 0, urgent: false });
       this.lc.cx = NaN;
     });
   }
@@ -281,9 +333,10 @@ export class World {
    * layer from each face neighbour, with split blocks marked DETAIL) and the
    * bit grids of every split block in it.
    */
-  buildPadded(c: Chunk): { vox: Uint16Array; detail: Map<number, Uint16Array> } {
+  buildPadded(c: Chunk): { vox: Uint16Array; detail: Map<number, Uint16Array>; levels: Map<number, number> } {
     const out = new Uint16Array(P * P * P);
     const detail = new Map<number, Uint16Array>();
+    const levels = new Map<number, number>();
     const pi = (x: number, y: number, z: number) => x + 1 + P * (z + 1) + P * P * (y + 1);
     for (let y = 0; y < CS; y++)
       for (let z = 0; z < CS; z++) {
@@ -295,6 +348,7 @@ export class World {
       out[p] = DETAIL;
       detail.set(p, bits);
     }
+    for (const [i, l] of c.level) levels.set(pi(i & 31, i >> 10, (i >> 5) & 31), l);
     const nb = (dx: number, dy: number, dz: number) => {
       const ny = c.cy + dy;
       if (ny < 0) return "floor" as const;
@@ -308,7 +362,11 @@ export class World {
       if (d) {
         out[p] = DETAIL;
         detail.set(p, d);
-      } else out[p] = n.data[si];
+      } else {
+        out[p] = n.data[si];
+        const l = n.level.get(si);
+        if (l !== undefined) levels.set(p, l);
+      }
     };
     const nx0 = nb(-1, 0, 0), nx1 = nb(1, 0, 0), nz0 = nb(0, 0, -1), nz1 = nb(0, 0, 1);
     const ny0 = nb(0, -1, 0), ny1 = nb(0, 1, 0);
@@ -322,15 +380,23 @@ export class World {
         else if (ny0) copy(ny0, a, CS - 1, b, a, -1, b);
         if (ny1 && ny1 !== "floor") copy(ny1, a, 0, b, a, CS, b);
       }
-    return { vox: out, detail };
+    return { vox: out, detail, levels };
   }
 
   private meshChunk(c: Chunk) {
     c.meshing = true;
+    c.urgent = false;
     const version = c.version;
-    const { vox, detail } = this.buildPadded(c);
-    this.pool.mesh(vox, packDetail(detail)).then((r) => {
+    const { vox, detail, levels } = this.buildPadded(c);
+    const lk = new Uint32Array(levels.size), lv = new Float32Array(levels.size);
+    let j = 0;
+    for (const [k, v] of levels) {
+      lk[j] = k;
+      lv[j++] = v;
+    }
+    this.pool.mesh(vox, packDetail(detail), { keys: lk, values: lv }).then((r) => {
       c.meshing = false;
+      c.meshedAt = performance.now();
       if (this.chunks.get(c.key) !== c) return; // unloaded in the meantime
       c.meshedVersion = version;
       this.sink.setChunkMesh(c.key, c.cx, c.cy, c.cz, r.opaque, r.translucent);
@@ -342,8 +408,18 @@ export class World {
   }
 }
 
-/** The most common non-air material in a bit grid (AIR if it is empty). */
+const dominantCache = new WeakMap<Uint16Array, number>();
+
+/** The most common non-air material in a bit grid (AIR if it is empty). Cached: grids are replaced, never edited in place. */
 export function dominant(bits: Uint16Array): number {
+  const hit = dominantCache.get(bits);
+  if (hit !== undefined) return hit;
+  const d = countDominant(bits);
+  dominantCache.set(bits, d);
+  return d;
+}
+
+function countDominant(bits: Uint16Array): number {
   const counts = new Map<number, number>();
   for (let i = 0; i < BITS3; i++) if (bits[i] !== AIR) counts.set(bits[i], (counts.get(bits[i]) ?? 0) + 1);
   let best = AIR, n = 0;

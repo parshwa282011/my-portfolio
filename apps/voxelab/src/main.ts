@@ -9,6 +9,7 @@ const menu = $("menu");
 const picker = $("picker");
 const inventory = $("inventory");
 const death = $("death");
+const journal = $("journal");
 const rd = $<HTMLInputElement>("rd");
 const rdAuto = $<HTMLInputElement>("rd-auto");
 
@@ -35,7 +36,7 @@ rdAuto.onchange = () => {
   if (game) game.autoRenderDistance = rdAuto.checked;
 };
 
-const overlayOpen = () => !picker.hidden || !inventory.hidden || !death.hidden;
+const overlayOpen = () => !picker.hidden || !inventory.hidden || !journal.hidden || !death.hidden;
 
 function showMenu(paused: boolean) {
   menu.hidden = false;
@@ -116,10 +117,12 @@ buildPicker((id) => {
 function closeOverlays() {
   picker.hidden = true;
   inventory.hidden = true;
+  journal.hidden = true;
   game?.setPaused(false);
 }
 window.addEventListener("keydown", (e) => {
   if ((!picker.hidden || !inventory.hidden) && (e.code === "Escape" || e.code === "KeyE")) closeOverlays();
+  else if (!journal.hidden && (e.code === "Escape" || e.code === "KeyJ")) closeOverlays();
 });
 
 const bench = new URLSearchParams(location.search).has("bench");

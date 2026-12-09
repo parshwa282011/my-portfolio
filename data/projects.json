@@ -28,7 +28,7 @@
     "category": "mini",
     "kind": "Web Game",
     "status": "In Development",
-    "description": "A 3D voxel world built from real materials. Every block has its real formula, density, hardness and melting point, and the terrain is laid out by real geology: sedimentary layers over a granite basement, copper and tin veins, coal seams and banded iron. Version 0.1 is the engine: walk, fly, mine and build. Chemistry and physics simulation come next.",
+    "description": "A 3D voxel world built from real materials. Every block has its real formula, density, hardness and melting point, and the terrain is laid out by real geology: sedimentary layers over a granite basement, copper and tin veins, coal seams and banded iron. Every block splits into 16³ carvable bits. Tools are whatever you carve. Heat, fire, air and 30 real reactions are simulated: limestone burns to quicklime, ore smelts next to burning charcoal, and a fire in a sealed room fills it with carbon monoxide.",
     "path": "mini-proj/voxelab/"
   }
 ]

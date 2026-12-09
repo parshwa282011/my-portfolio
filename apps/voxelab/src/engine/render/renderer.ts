@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { matId } from "../../chem/materials";
 import { meshBits, type MeshBuffers } from "../mesh/mesher";
 import { buildTextureArray, TEX } from "./textures";
+import { Effects } from "./effects";
 import type { MeshSink } from "../world/world";
 import { CS } from "../world/constants";
 
@@ -99,6 +100,7 @@ export class Renderer implements MeshSink {
   private fogNear = 50;
   private fogFar = 200;
   readonly highlight: THREE.LineSegments;
+  readonly effects = new Effects();
   private crack: THREE.Mesh;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -127,6 +129,7 @@ export class Renderer implements MeshSink {
     this.highlight = new THREE.LineSegments(box, new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.6 }));
     this.highlight.visible = false;
     this.scene.add(this.highlight);
+    this.scene.add(this.effects.group);
 
     this.crack = new THREE.Mesh(
       new THREE.BoxGeometry(1.01, 1.01, 1.01),
@@ -146,6 +149,7 @@ export class Renderer implements MeshSink {
     this.camera.updateProjectionMatrix();
     this.viewCam.aspect = w / h;
     this.viewCam.updateProjectionMatrix();
+    this.effects.setPixelScale(h * this.renderer.getPixelRatio());
   }
 
   /** Wraps the cursor box around the bit cube that the next action will affect. */

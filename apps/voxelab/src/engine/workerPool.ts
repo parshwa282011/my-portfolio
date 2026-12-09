@@ -1,4 +1,4 @@
-import type { PackedDetail, WorkerRequest, WorkerResponse } from "./worker";
+import type { PackedDetail, PackedLevels, WorkerRequest, WorkerResponse } from "./worker";
 
 type Pending = { resolve: (r: WorkerResponse) => void; worker: number };
 
@@ -52,8 +52,8 @@ export class WorkerPool {
     return this.dispatch((job) => ({ type: "gen", job, cx, cy, cz })) as Promise<Extract<WorkerResponse, { type: "gen" }>>;
   }
 
-  mesh(vox: Uint16Array, detail: PackedDetail) {
-    return this.dispatch((job) => ({ type: "mesh", job, vox, detail }), [vox.buffer, detail.keys.buffer, detail.bits.buffer]) as Promise<Extract<WorkerResponse, { type: "mesh" }>>;
+  mesh(vox: Uint16Array, detail: PackedDetail, levels: PackedLevels) {
+    return this.dispatch((job) => ({ type: "mesh", job, vox, detail, levels }), [vox.buffer, detail.keys.buffer, detail.bits.buffer, levels.keys.buffer, levels.values.buffer]) as Promise<Extract<WorkerResponse, { type: "mesh" }>>;
   }
 
   dispose() {

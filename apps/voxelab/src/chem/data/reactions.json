@@ -1,0 +1,627 @@
+[
+ {
+  "id": "limestone_calcination",
+  "name": "Calcination of limestone",
+  "kind": "thermal",
+  "equation": "CaCO₃ → CaO + CO₂",
+  "primary": "limestone",
+  "n": 1,
+  "becomes": "quicklime",
+  "m": 1,
+  "gasOut": {
+   "CO2": 1
+  },
+  "dH": 178.3,
+  "A": 30000.0,
+  "Ea": 170,
+  "minT": 1000,
+  "explain": "Above about 825 °C, limestone gives off carbon dioxide and becomes quicklime. Lime kilns have done this for over 9,000 years, and it is why cement making releases so much CO₂."
+ },
+ {
+  "id": "lime_recarbonation",
+  "name": "Quicklime absorbing CO₂",
+  "kind": "gas",
+  "equation": "CaO + CO₂ → CaCO₃",
+  "primary": "quicklime",
+  "n": 1,
+  "becomes": "limestone",
+  "m": 1,
+  "gasIn": {
+   "CO2": 1
+  },
+  "dH": -178.3,
+  "A": 2e-06,
+  "Ea": 0,
+  "minT": 230,
+  "maxT": 1000,
+  "explain": "This is the reverse of calcination. Below about 825 °C the equilibrium favours calcium carbonate, so quicklime slowly takes CO₂ back from the air. Which way the reaction runs depends on the temperature (Le Chatelier)."
+ },
+ {
+  "id": "lime_slaking",
+  "name": "Slaking quicklime",
+  "kind": "contact",
+  "equation": "CaO + H₂O → Ca(OH)₂",
+  "primary": "quicklime",
+  "n": 1,
+  "becomes": "slaked_lime",
+  "m": 1,
+  "partners": [
+   "water"
+  ],
+  "pn": 1,
+  "partnerBecomes": null,
+  "dH": -65.2,
+  "A": 0.01,
+  "Ea": 0,
+  "minT": 260,
+  "explain": "Quicklime and water react so strongly that the water can boil. Slaked lime is the main ingredient of lime mortar and plaster."
+ },
+ {
+  "id": "mortar_setting",
+  "name": "Lime mortar hardening",
+  "kind": "gas",
+  "equation": "Ca(OH)₂ + CO₂ → CaCO₃ + H₂O",
+  "primary": "slaked_lime",
+  "n": 1,
+  "becomes": "limestone",
+  "m": 1,
+  "gasIn": {
+   "CO2": 1
+  },
+  "gasOut": {
+   "H2O": 1
+  },
+  "dH": -70.1,
+  "A": 2e-05,
+  "Ea": 0,
+  "minT": 260,
+  "explain": "Lime mortar sets by taking CO₂ from the air and turning back into limestone, which completes the lime cycle. Roman mortar did this over decades."
+ },
+ {
+  "id": "slaked_lime_dehydration",
+  "name": "Dehydrating slaked lime",
+  "kind": "thermal",
+  "equation": "Ca(OH)₂ → CaO + H₂O",
+  "primary": "slaked_lime",
+  "n": 1,
+  "becomes": "quicklime",
+  "m": 1,
+  "gasOut": {
+   "H2O": 1
+  },
+  "dH": 108.3,
+  "A": 1000000.0,
+  "Ea": 140,
+  "minT": 785,
+  "explain": "Heat drives the water back out of calcium hydroxide."
+ },
+ {
+  "id": "iron_rusting",
+  "name": "Rusting",
+  "kind": "contact",
+  "equation": "4 Fe + 3 O₂ + 2 H₂O → 4 FeO(OH)",
+  "primary": "iron",
+  "n": 4,
+  "becomes": "rust",
+  "m": 4,
+  "partners": [
+   "water",
+   "brine"
+  ],
+  "pn": 2,
+  "partnerBecomes": null,
+  "gasIn": {
+   "O2": 3
+  },
+  "dH": -1665.6,
+  "A": 3e-06,
+  "Ea": 0,
+  "minT": 273,
+  "explain": "Iron rusts only where oxygen and liquid water meet. It is an electrochemical process, and salt water speeds it up. Dry iron in air barely changes."
+ },
+ {
+  "id": "iron_oxidation",
+  "name": "Burning iron",
+  "kind": "gas",
+  "equation": "4 Fe + 3 O₂ → 2 Fe₂O₃",
+  "primary": "iron",
+  "n": 4,
+  "becomes": "hematite",
+  "m": 2,
+  "gasIn": {
+   "O2": 3
+  },
+  "dH": -1648.4,
+  "A": 1000.0,
+  "Ea": 150,
+  "minT": 700,
+  "explain": "Red-hot iron oxidises quickly. Steel wool even burns with sparks because of its huge surface area."
+ },
+ {
+  "id": "rust_dehydration",
+  "name": "Roasting rust",
+  "kind": "thermal",
+  "equation": "2 FeO(OH) → Fe₂O₃ + H₂O",
+  "primary": "rust",
+  "n": 2,
+  "becomes": "hematite",
+  "m": 1,
+  "gasOut": {
+   "H2O": 1
+  },
+  "dH": 52.6,
+  "A": 1000000.0,
+  "Ea": 130,
+  "minT": 600,
+  "explain": "Heating rust drives off its water and turns it into red haematite, the ochre pigment of cave paintings."
+ },
+ {
+  "id": "copper_patina",
+  "name": "Copper patina",
+  "kind": "gas",
+  "equation": "2 Cu + O₂ + CO₂ + H₂O → Cu₂CO₃(OH)₂",
+  "primary": "copper",
+  "n": 2,
+  "becomes": "malachite",
+  "m": 1,
+  "gasIn": {
+   "O2": 1,
+   "CO2": 1,
+   "H2O": 1
+  },
+  "dH": -416.1,
+  "A": 1e-07,
+  "Ea": 0,
+  "minT": 260,
+  "explain": "Over years, copper roofs and statues turn green. The patina is basic copper carbonate: the same compound as malachite ore, so copper slowly returns to the mineral it was smelted from."
+ },
+ {
+  "id": "copper_oxidation",
+  "name": "Oxidising hot copper",
+  "kind": "gas",
+  "equation": "2 Cu + O₂ → 2 CuO",
+  "primary": "copper",
+  "n": 2,
+  "becomes": "tenorite",
+  "m": 2,
+  "gasIn": {
+   "O2": 1
+  },
+  "dH": -314.6,
+  "A": 100.0,
+  "Ea": 100,
+  "minT": 600,
+  "explain": "Hot copper grows a black skin of copper(II) oxide."
+ },
+ {
+  "id": "malachite_roasting",
+  "name": "Roasting malachite",
+  "kind": "thermal",
+  "equation": "Cu₂CO₃(OH)₂ → 2 CuO + CO₂ + H₂O",
+  "primary": "malachite",
+  "n": 1,
+  "becomes": "tenorite",
+  "m": 2,
+  "gasOut": {
+   "CO2": 1,
+   "H2O": 1
+  },
+  "dH": 101.5,
+  "A": 100000000.0,
+  "Ea": 130,
+  "minT": 560,
+  "explain": "The first step of copper smelting. Heat breaks green malachite down into black copper oxide, giving off CO₂ and steam."
+ },
+ {
+  "id": "copper_smelting",
+  "name": "Smelting copper",
+  "kind": "contact",
+  "equation": "2 CuO + C → 2 Cu + CO₂",
+  "primary": "tenorite",
+  "n": 2,
+  "becomes": "copper",
+  "m": 2,
+  "partners": [
+   "charcoal",
+   "coal"
+  ],
+  "pn": 1,
+  "partnerBecomes": null,
+  "gasOut": {
+   "CO2": 1
+  },
+  "dH": -78.9,
+  "A": 100000.0,
+  "Ea": 160,
+  "minT": 1000,
+  "explain": "Carbon is a reducing agent: it takes the oxygen away from copper oxide and leaves the metal. This reaction started the Copper Age, around 5000 BCE."
+ },
+ {
+  "id": "iron_smelting_carbon",
+  "name": "Smelting iron with carbon",
+  "kind": "contact",
+  "equation": "Fe₂O₃ + 3 C → 2 Fe + 3 CO",
+  "primary": "hematite",
+  "n": 1,
+  "becomes": "iron",
+  "m": 2,
+  "partners": [
+   "charcoal",
+   "coal"
+  ],
+  "pn": 3,
+  "partnerBecomes": null,
+  "gasOut": {
+   "CO": 3
+  },
+  "dH": 492.7,
+  "A": 1000000.0,
+  "Ea": 180,
+  "minT": 1200,
+  "explain": "Direct reduction of iron ore needs about 1,200 °C. It absorbs heat, so the furnace has to keep burning fuel. The carbon monoxide it releases is poisonous."
+ },
+ {
+  "id": "iron_smelting_co",
+  "name": "Blast furnace reduction",
+  "kind": "gas",
+  "equation": "Fe₂O₃ + 3 CO → 2 Fe + 3 CO₂",
+  "primary": "hematite",
+  "n": 1,
+  "becomes": "iron",
+  "m": 2,
+  "gasIn": {
+   "CO": 3
+  },
+  "gasOut": {
+   "CO2": 3
+  },
+  "dH": -24.8,
+  "A": 10000.0,
+  "Ea": 120,
+  "minT": 900,
+  "explain": "In a blast furnace, most of the iron ore is reduced by hot carbon monoxide gas rising through the charge, not by solid carbon directly."
+ },
+ {
+  "id": "tin_smelting",
+  "name": "Smelting tin",
+  "kind": "contact",
+  "equation": "SnO₂ + 2 C → Sn + 2 CO",
+  "primary": "cassiterite",
+  "n": 1,
+  "becomes": "tin",
+  "m": 1,
+  "partners": [
+   "charcoal",
+   "coal"
+  ],
+  "pn": 2,
+  "partnerBecomes": null,
+  "gasOut": {
+   "CO": 2
+  },
+  "dH": 359.7,
+  "A": 1000000.0,
+  "Ea": 180,
+  "minT": 1100,
+  "explain": "Cassiterite is reduced by charcoal to tin metal, which melts at only 232 °C."
+ },
+ {
+  "id": "tin_oxidation",
+  "name": "Oxidising hot tin",
+  "kind": "gas",
+  "equation": "Sn + O₂ → SnO₂",
+  "primary": "molten_tin",
+  "n": 1,
+  "becomes": "cassiterite",
+  "m": 1,
+  "gasIn": {
+   "O2": 1
+  },
+  "dH": -580.7,
+  "A": 100.0,
+  "Ea": 120,
+  "minT": 800,
+  "explain": "Molten tin left in air slowly forms a dross of tin oxide."
+ },
+ {
+  "id": "bronze_alloying",
+  "name": "Alloying bronze",
+  "kind": "contact",
+  "equation": "14 Cu + Sn → Cu₁₄Sn (bronze)",
+  "primary": "molten_copper",
+  "n": 14,
+  "becomes": "molten_bronze",
+  "m": 1,
+  "partners": [
+   "molten_tin"
+  ],
+  "pn": 1,
+  "partnerBecomes": null,
+  "dH": -5,
+  "A": 0.05,
+  "Ea": 0,
+  "minT": 1223,
+  "explain": "About 88% copper and 12% tin by mass. Bronze is harder than either metal and melts at a lower temperature than copper."
+ },
+ {
+  "id": "glassmaking",
+  "name": "Making potash glass",
+  "kind": "contact",
+  "equation": "6 SiO₂ + K₂CO₃ → K₂Si₆O₁₃ + CO₂",
+  "primary": "sand",
+  "n": 6,
+  "becomes": "molten_glass",
+  "m": 1,
+  "partners": [
+   "ash"
+  ],
+  "pn": 1,
+  "partnerBecomes": null,
+  "gasOut": {
+   "CO2": 1
+  },
+  "dH": 50,
+  "A": 1000.0,
+  "Ea": 100,
+  "minT": 1300,
+  "explain": "The potash in wood ash acts as a flux: it lowers silica's melting point from about 1,700 °C to around 1,100 °C. Medieval 'forest glass' was made exactly this way. (ΔH is an estimate.)"
+ },
+ {
+  "id": "clay_firing",
+  "name": "Firing clay",
+  "kind": "thermal",
+  "equation": "Al₂Si₂O₅(OH)₄ → Al₂Si₂O₇ + 2 H₂O",
+  "primary": "clay",
+  "n": 1,
+  "becomes": "terracotta",
+  "m": 1,
+  "gasOut": {
+   "H2O": 2
+  },
+  "dH": 155,
+  "A": 10000000.0,
+  "Ea": 160,
+  "minT": 823,
+  "explain": "Above about 550 °C, kaolinite loses the water bound in its crystal lattice and becomes ceramic. Unlike drying, this can't be undone, which is why fired pots last for millennia."
+ },
+ {
+  "id": "salt_dissolving",
+  "name": "Dissolving salt",
+  "kind": "contact",
+  "equation": "NaCl + 10 H₂O → NaCl(aq) (brine)",
+  "primary": "water",
+  "n": 10,
+  "becomes": "brine",
+  "m": 1,
+  "partners": [
+   "halite"
+  ],
+  "pn": 1,
+  "partnerBecomes": null,
+  "dH": 3.9,
+  "A": 0.02,
+  "Ea": 0,
+  "minT": 260,
+  "explain": "Salt dissolves into its ions, Na⁺ and Cl⁻. The process absorbs a little heat (it is endothermic), so the water cools slightly. One litre of water can hold about 360 g of salt."
+ },
+ {
+  "id": "brine_evaporation",
+  "name": "Boiling brine",
+  "kind": "thermal",
+  "equation": "NaCl(aq) → NaCl + 10 H₂O(g)",
+  "primary": "brine",
+  "n": 1,
+  "becomes": "halite",
+  "m": 1,
+  "gasOut": {
+   "H2O": 10
+  },
+  "dH": 436,
+  "A": 0.003,
+  "Ea": 0,
+  "minT": 381,
+  "explain": "Boil the water away and the salt is left behind. Dissolved salt raises the boiling point to about 108 °C. Salt has been made like this, and in sun-heated pans, since prehistory."
+ },
+ {
+  "id": "iron_sulfide",
+  "name": "Iron and sulfur",
+  "kind": "contact",
+  "equation": "Fe + S → FeS",
+  "primary": "iron",
+  "n": 1,
+  "becomes": "troilite",
+  "m": 1,
+  "partners": [
+   "sulfur",
+   "molten_sulfur"
+  ],
+  "pn": 1,
+  "partnerBecomes": null,
+  "dH": -100,
+  "A": 10000.0,
+  "Ea": 100,
+  "minT": 700,
+  "explain": "A classic combination reaction. The product, iron sulfide, has properties unlike either element: it isn't magnetic like iron or yellow like sulfur."
+ },
+ {
+  "id": "thermite",
+  "name": "Thermite",
+  "kind": "thermal",
+  "equation": "Fe₂O₃ + 2 Al → Al₂O₃ + 2 Fe",
+  "primary": "thermite",
+  "n": 1,
+  "becomes": "molten_iron",
+  "m": 2,
+  "residue": {
+   "key": "corundum",
+   "n": 1
+  },
+  "dH": -851.5,
+  "A": 5,
+  "Ea": 0,
+  "minT": 1500,
+  "explain": "Aluminium pulls oxygen away from iron oxide so violently that the products reach about 2,500 °C and the iron comes out molten. It is used to weld railway tracks."
+ },
+ {
+  "id": "wood_pyrolysis",
+  "name": "Making charcoal",
+  "kind": "thermal",
+  "equation": "C₆H₁₀O₅ → 6 C + 5 H₂O",
+  "primary": "oak_log",
+  "alsoPrimary": [
+   "spruce_log"
+  ],
+  "n": 1,
+  "becomes": "charcoal",
+  "m": 6,
+  "gasOut": {
+   "H2O": 5
+  },
+  "dH": -246,
+  "A": 100000.0,
+  "Ea": 120,
+  "minT": 600,
+  "maxO2": 0.1,
+  "explain": "Wood heated without enough oxygen doesn't burn. Its water and volatile compounds are driven off, leaving charcoal. Charcoal burners did this in earth-covered mounds for thousands of years. (Simplified: real pyrolysis also gives tar and gases.)"
+ },
+ {
+  "id": "co_burning",
+  "name": "Carbon monoxide burning",
+  "kind": "air",
+  "equation": "2 CO + O₂ → 2 CO₂",
+  "primary": "air",
+  "n": 0,
+  "becomes": "air",
+  "m": 0,
+  "gasIn": {
+   "CO": 2,
+   "O2": 1
+  },
+  "gasOut": {
+   "CO2": 2
+  },
+  "dH": -566,
+  "A": 10000.0,
+  "Ea": 100,
+  "minT": 900,
+  "explain": "The blue flames over a charcoal fire are carbon monoxide burning to carbon dioxide."
+ },
+ {
+  "id": "wood_combustion",
+  "name": "Burning wood",
+  "kind": "combustion",
+  "equation": "C₆H₁₀O₅ + 6 O₂ → 6 CO₂ + 5 H₂O",
+  "primary": "oak_log",
+  "alsoPrimary": [
+   "spruce_log",
+   "oak_leaves",
+   "spruce_leaves"
+  ],
+  "n": 1,
+  "becomes": null,
+  "m": 0,
+  "gasIn": {
+   "O2": 6
+  },
+  "gasOut": {
+   "CO2": 6,
+   "H2O": 5
+  },
+  "dH": -2803,
+  "minT": 0,
+  "explain": "Cellulose burns to carbon dioxide and water, releasing the solar energy the tree stored by photosynthesis. The flame is mostly glowing soot and burning gases from the hot wood."
+ },
+ {
+  "id": "wood_smoulder",
+  "name": "Smouldering wood (low oxygen)",
+  "kind": "combustion",
+  "variant": "incomplete",
+  "equation": "C₆H₁₀O₅ + 3 O₂ → 6 CO + 5 H₂O",
+  "primary": "oak_log",
+  "alsoPrimary": [
+   "spruce_log",
+   "oak_leaves",
+   "spruce_leaves"
+  ],
+  "n": 1,
+  "becomes": null,
+  "m": 0,
+  "gasIn": {
+   "O2": 3
+  },
+  "gasOut": {
+   "CO": 6,
+   "H2O": 5
+  },
+  "dH": -1477,
+  "minT": 0,
+  "explain": "With too little oxygen, carbon only burns as far as carbon monoxide: an invisible, odourless gas that binds to haemoglobin about 200 times more strongly than oxygen does. Never burn fuel in a closed room."
+ },
+ {
+  "id": "carbon_combustion",
+  "name": "Burning carbon",
+  "kind": "combustion",
+  "equation": "C + O₂ → CO₂",
+  "primary": "coal",
+  "alsoPrimary": [
+   "charcoal"
+  ],
+  "n": 1,
+  "becomes": null,
+  "m": 0,
+  "gasIn": {
+   "O2": 1
+  },
+  "gasOut": {
+   "CO2": 1
+  },
+  "dH": -393.5,
+  "minT": 0,
+  "explain": "Each mole of carbon releases 393.5 kJ. Coal powered the Industrial Revolution, and the CO₂ it releases is the main driver of climate change."
+ },
+ {
+  "id": "carbon_smoulder",
+  "name": "Carbon burning to CO",
+  "kind": "combustion",
+  "variant": "incomplete",
+  "equation": "2 C + O₂ → 2 CO",
+  "primary": "coal",
+  "alsoPrimary": [
+   "charcoal"
+  ],
+  "n": 2,
+  "becomes": null,
+  "m": 0,
+  "gasIn": {
+   "O2": 1
+  },
+  "gasOut": {
+   "CO": 2
+  },
+  "dH": -221,
+  "minT": 0,
+  "explain": "Starved of oxygen, carbon burns to carbon monoxide. Furnaces exploit this, because CO is a good reducing gas."
+ },
+ {
+  "id": "sulfur_combustion",
+  "name": "Burning sulfur",
+  "kind": "combustion",
+  "equation": "S + O₂ → SO₂",
+  "primary": "sulfur",
+  "alsoPrimary": [
+   "molten_sulfur"
+  ],
+  "n": 1,
+  "becomes": null,
+  "m": 0,
+  "gasIn": {
+   "O2": 1
+  },
+  "gasOut": {
+   "SO2": 1
+  },
+  "dH": -296.8,
+  "minT": 0,
+  "explain": "Sulfur burns with a pale blue flame and makes choking sulfur dioxide. In the air, SO₂ becomes acid rain."
+ }
+]

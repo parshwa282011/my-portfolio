@@ -49,10 +49,13 @@ export class Builder {
   }
 }
 
+/** Marker for a partly-filled liquid block during greedy meshing: it draws nothing and hides nothing. */
+const PARTIAL = 0xfffe;
+
 /** Whether material `a` shows a face towards neighbour `b`. A neighbour split into bits never hides a face completely. */
 export function faceVisible(a: number, b: number): boolean {
-  if (a === AIR || a === DETAIL) return false;
-  if (b === AIR || b === DETAIL) return true;
+  if (a === AIR || a === DETAIL || a === PARTIAL) return false;
+  if (b === AIR || b === DETAIL || b === PARTIAL) return true;
   if (TRANSLUCENT[b] && b !== a) return !(LIQUID[a] && LIQUID[b]);
   return false;
 }
@@ -125,16 +128,56 @@ export function greedy(
 
 const pIndex = (x: number, y: number, z: number) => x + 1 + P * (z + 1) + P * P * (y + 1);
 
+/** Draws one liquid block that is only partly full, as a box `level` metres tall. */
+function partialLiquid(vox: Uint16Array, levels: Map<number, number>, p: number, bx: number, by: number, bz: number, level: number, opaque: Builder, trans: Builder) {
+  const id = vox[p];
+  const b = TRANSLUCENT[id] ? trans : opaque;
+  const h = Math.max(0.02, level);
+  const dirs: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  for (const [dx, dy, dz] of dirs) {
+    const q = pIndex(bx + dx, by + dy, bz + dz);
+    const nb = vox[q];
+    if (nb === id) {
+      // Same liquid: hide the face unless the neighbour is lower (it has a visible step).
+      if (dy !== 0) continue;
+      if ((levels.get(q) ?? 1) >= level) continue;
+    } else if (!faceVisible(id, nb) && nb !== PARTIAL && nb !== DETAIL) continue;
+    const axis = dx !== 0 ? 0 : dy !== 0 ? 1 : 2;
+    const sign = dx + dy + dz;
+    const u = (axis + 1) % 3, v = (axis + 2) % 3;
+    const size = [1, h, 1];
+    const c0 = [bx, by, bz];
+    c0[axis] += sign > 0 ? size[axis] : 0;
+    const c1 = [...c0]; c1[u] += size[u];
+    const c2 = [...c1]; c2[v] += size[v];
+    const c3 = [...c0]; c3[v] += size[v];
+    const n = [0, 0, 0];
+    n[axis] = sign;
+    b.quad(sign > 0 ? [c0, c1, c2, c3] : [c0, c3, c2, c1], n, faceLayer(id, axis, sign));
+  }
+}
+
 /**
  * Meshes one chunk. `vox` is the 34³ padded block array, where split
  * blocks are marked DETAIL and their bits are in `details`. Whole blocks
  * are greedy-meshed at 1 m. Each split block is then greedy-meshed at
  * 1/16 m, looking into neighbouring blocks (whole or split) at its borders.
  */
-export function meshChunk(vox: Uint16Array, details: DetailMap = new Map()): ChunkMesh {
+export function meshChunk(vox: Uint16Array, details: DetailMap = new Map(), levels: Map<number, number> = new Map()): ChunkMesh {
   const opaque = new Builder();
   const trans = new Builder();
-  greedy(CS, (x, y, z) => vox[pIndex(x, y, z)], opaque, trans);
+  // Partly-filled liquid blocks are left out of greedy meshing and drawn one by one at their real height.
+  greedy(CS, (x, y, z) => {
+    const p = pIndex(x, y, z);
+    const id = vox[p];
+    if (x >= 0 && y >= 0 && z >= 0 && x < CS && y < CS && z < CS && levels.has(p)) return PARTIAL;
+    return id;
+  }, opaque, trans);
+  for (const [p, level] of levels) {
+    const bx = (p % P) - 1, bz = (Math.floor(p / P) % P) - 1, by = Math.floor(p / (P * P)) - 1;
+    if (bx < 0 || by < 0 || bz < 0 || bx >= CS || by >= CS || bz >= CS) continue;
+    partialLiquid(vox, levels, p, bx, by, bz, level, opaque, trans);
+  }
 
   for (const [pi, bits] of details) {
     // Only blocks inside the chunk are meshed; border entries are just for lookups.

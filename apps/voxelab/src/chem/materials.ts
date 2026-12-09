@@ -27,6 +27,13 @@ export interface Material {
   emissive?: boolean;
   category: string;
   description: string;
+  /** ASCII formula of one formula unit, used for stoichiometry (e.g. "CaCO3"). */
+  species?: string;
+  /** J/kg. */
+  latentFusion?: number;
+  latentVaporization?: number;
+  /** How it burns. burnRate is mass lost per exposed face, in kg/(m²·s). */
+  fire?: { flameTemp: number; burnRate: number; heatOfCombustion: number; residue: string | null };
 }
 
 export const MATERIALS: readonly Material[] = raw as Material[];
@@ -59,6 +66,11 @@ for (const m of MATERIALS) {
   RGBA[m.id * 4 + 1] = (hex >> 8) & 255;
   RGBA[m.id * 4 + 2] = hex & 255;
   RGBA[m.id * 4 + 3] = Math.round((m.opacity ?? 1) * 255);
+}
+
+/** Look up a material ID by key, or -1 if there isn't one. */
+export function maybeMatId(key: string): number {
+  return byKey.get(key)?.id ?? -1;
 }
 
 export function kelvinToC(k: number): string {

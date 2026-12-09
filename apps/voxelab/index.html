@@ -12,6 +12,7 @@
     <div id="crosshair"></div>
     <div id="hurt"></div>
     <div id="hud">
+      <div id="airinfo"></div>
       <div id="vitals" hidden>
         <div class="bar"><span>Health</span><i><b id="hp"></b></i></div>
         <div class="bar" id="air-row" hidden><span>Breath</span><i><b id="air"></b></i></div>
@@ -58,6 +59,8 @@
             <tr><th>[ ]</th><td>cube size 1–16 bits</td><th>F</th><td>pick up a loose piece</td></tr>
             <tr><th>1–9 / wheel</th><td>hotbar</td><th>Q</th><td>drop held item</td></tr>
             <tr><th>E</th><td>inventory / materials</td><th>Middle click</th><td>copy block (creative)</td></tr>
+            <tr><th>J</th><td>discovery journal</td><th>T</th><td>time speed (creative)</td></tr>
+            <tr><th>R</th><td>light a fire (creative)</td><th>G / V</th><td>hold to heat / freeze (creative)</td></tr>
             <tr><th>F3</th><td>performance</td><th>Esc</th><td>pause</td></tr>
           </table>
         </details>
@@ -68,6 +71,9 @@
             <li>Start by picking up (F) loose sticks and cobbles from the ground. A rounded cobble is a <b>hammerstone</b>. A thin flint flake is a <b>blade</b>.</li>
             <li>Hardness is real. You can't punch wood or rock: a tool must be harder than the material it cuts (the Mohs scale), and hammerstones crush rock.</li>
             <li>Use a smaller cube size ([) to carve precisely. Carve a piece free from the rest of a block, then pick it up to get a new tool.</li>
+            <li><b>Fire:</b> carve or pick up a stick, then hold right click on a whole block of wood or leaves for about 15 s, like a fire drill. Fire needs oxygen, spreads to anything hot enough, and leaves ash.</li>
+            <li><b>Air is real too.</b> A fire in a closed room uses up the oxygen and fills it with CO₂ and poisonous CO. Watch the air readout at the bottom left.</li>
+            <li>Heat changes things: limestone becomes quicklime, clay becomes terracotta, sand and ash melt into glass, and ore next to burning charcoal gives metal. Open the journal (J) to read what you've found.</li>
             <li>Everything has real mass. One bit is 6.25 cm across, and a bit of granite weighs 660 g. You slow down above 25 kg and can carry 80 kg at most.</li>
           </ul>
         </details>
@@ -87,6 +93,13 @@
         <h2>Inventory <small>click a slot to swap it with your selected hotbar slot · E or Esc closes</small></h2>
         <div id="inv-grid"></div>
         <p id="inv-load"></p>
+      </div>
+    </section>
+
+    <section id="journal" class="overlay" hidden>
+      <div class="panel wide">
+        <h2>Discovery journal <small><span id="journal-count"></span> · J or Esc closes</small></h2>
+        <div id="journal-list"></div>
       </div>
     </section>
 
