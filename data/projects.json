@@ -22,5 +22,13 @@
     "status": "In Development",
     "description": "A single-page graphing calculator: type math like on paper, drag sliders, plot curves and inequalities in 2D and surfaces, space curves and implicit surfaces in 3D, draw vector fields with arrows or streamlines at a chosen spacing, and explore 4D shapes as 3D slices with a w slider and 4D rotation, and get exact derivatives, integrals, gradients, divergence and curl.",
     "path": "mini-proj/better-desmos/"
+  },
+  {
+    "title": "Voxelab",
+    "category": "mini",
+    "kind": "Web Game",
+    "status": "In Development",
+    "description": "A 3D voxel world built from real materials. Every block has its real formula, density, hardness and melting point, and the terrain is laid out by real geology: sedimentary layers over a granite basement, copper and tin veins, coal seams and banded iron. Version 0.1 is the engine: walk, fly, mine and build. Chemistry and physics simulation come next.",
+    "path": "mini-proj/voxelab/"
   }
 ]
