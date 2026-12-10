@@ -16,6 +16,14 @@
     "link": "https://modrinth.com/share/D2WymEAS"
   },
   {
+    "title": "POTD: Problem of the Day",
+    "category": "passion",
+    "kind": "Web App",
+    "status": "Open Beta",
+    "description": "Five maths problems a day, from quick numeric answers to full proofs written in LaTeX, worth 150 points in all. Answers lock at midnight IST, then proofs are graded and the daily, overall and streak leaderboards update. The beta is open: anyone can make an account and play.",
+    "path": "mini-proj/potd/"
+  },
+  {
     "title": "Better Desmos",
     "category": "mini",
     "kind": "Web App",
