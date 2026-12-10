@@ -1,0 +1,3 @@
+TikZJax (https://github.com/drgrice1/tikzjax, @drgrice1/tikzjax 1.0.0-beta24) by Jim Fowler and Glenn Rice.
+Licensed under the GNU GPL v3 or later; source code at the link above. Files are unmodified, except
+potd-worker.js, which is POTD's own wrapper that restricts what the worker can access.

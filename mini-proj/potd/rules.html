@@ -2,17 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.parshwa.blog; base-uri 'self'; form-action 'self'; object-src 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.parshwa.blog; base-uri 'self'; form-action 'self'; object-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>Rules &amp; LaTeX · POTD</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <script type="module" crossorigin src="./assets/ui-BjLR86Ei.js"></script>
-    <script type="module" crossorigin src="./assets/math-LOAeHLaU.js"></script>
-    <script type="module" crossorigin src="./assets/static-CQvyrTSO.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/ui-IjPbjeB9.css">
+    <script type="module" crossorigin src="./assets/ui-rOBjWYPR.js"></script>
+    <script type="module" crossorigin src="./assets/math-Ui2-ExaZ.js"></script>
+    <script type="module" crossorigin src="./assets/static-59Atflf1.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/ui-D6Sx_bKv.css">
   </head>
   <body>
     <noscript>POTD needs JavaScript turned on.</noscript>
@@ -64,6 +64,27 @@
         </table>
       </section>
       <section class="card">
+        <h2>Diagrams (TikZ)</h2>
+        <p>Problems and proofs can include diagrams written in TikZ. Put each one between <code>\begin{tikzpicture}</code> and <code>\end{tikzpicture}</code>:</p>
+<pre class="mono">\begin{tikzpicture}
+  \draw (0,0) circle (2);                    % circle, radius 2
+  \draw (-1.6,1.2) -- (1.6,1.2);             % chord AB
+  \draw[dashed] (0,0) -- (0,1.2);            % perpendicular from O
+  \draw (0,1.2) rectangle ++(-0.2,-0.2);     % right-angle mark
+  \fill (0,0) circle (1.5pt) node[below] {$O$};
+  \node[left] at (-1.6,1.2) {$A$};
+  \node[right] at (1.6,1.2) {$B$};
+\end{tikzpicture}</pre>
+        <p>The preview under the box draws it, exactly as graders will see it.</p>
+        <ul>
+          <li><strong>Drawing takes a moment.</strong> Diagrams are drawn in your browser. The first one on a page can take 10–30 seconds while the drawing engine loads (about 7 MB, downloaded once); after that they take a second or two, and diagrams you've already seen appear instantly.</li>
+          <li>These TikZ libraries are always loaded: <code>angles</code>, <code>quotes</code>, <code>calc</code>, <code>intersections</code>, <code>through</code>, <code>positioning</code>, <code>decorations.markings</code>, <code>patterns</code>. You can't load other packages or libraries.</li>
+          <li>Up to 3 diagrams per proof, each up to 6,000 characters. Commands that read or write files (like <code>\input</code> or <code>\write</code>) aren't allowed.</li>
+          <li>A diagram that takes longer than 25 seconds to draw is stopped. Keep loops small.</li>
+          <li>Photos and uploaded pictures aren't supported yet.</li>
+        </ul>
+      </section>
+      <section class="card">
         <h2>Fair play</h2>
         <ul>
           <li>One account per person. Don't share answers, post solutions before the lock, or use AI tools or other people to solve the problems for you.</li>
@@ -75,6 +96,7 @@
         <h2>Streaks and leaderboards</h2>
         <p>Your streak grows each contest day you save a non-empty answer to at least one problem before the lock. Leaderboards (daily, overall and streaks) are for logged-in members. Ties share a rank (1, 2, 2, 4).</p>
       </section>
+      <p class="small muted">Maths is displayed with MathJax. Diagrams are drawn with <a href="https://github.com/drgrice1/tikzjax">TikZJax</a> (GNU GPL v3), hosted on this site.</p>
     </template>
   </body>
 </html>
