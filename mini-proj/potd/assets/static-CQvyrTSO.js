@@ -1,0 +1,1 @@
+import{s as o}from"./ui-BjLR86Ei.js";import{t as n}from"./math-LOAeHLaU.js";const l=document.getElementById("content"),s=location.pathname.endsWith("rules.html")?"rules":"",{main:t}=await o({active:s});t.append(l.content.cloneNode(!0));for(const e of t.querySelectorAll(".tex"))n(e);

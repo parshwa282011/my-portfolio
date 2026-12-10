@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.parshwa.blog; base-uri 'self'; form-action 'self'; object-src 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>Rules &amp; LaTeX · POTD</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script type="module" crossorigin src="./assets/ui-BjLR86Ei.js"></script>
+    <script type="module" crossorigin src="./assets/math-LOAeHLaU.js"></script>
+    <script type="module" crossorigin src="./assets/static-CQvyrTSO.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/ui-IjPbjeB9.css">
+  </head>
+  <body>
+    <noscript>POTD needs JavaScript turned on.</noscript>
+    <template id="content">
+      <h1>Rules &amp; how it works</h1>
+      <section class="card">
+        <h2>Each day</h2>
+        <ul>
+          <li>Five problems open at <strong>00:00 IST</strong> and lock at the next <strong>00:00 IST</strong>.</li>
+          <li>Levels 1 and 2 (10 and 20 points) need a number. Levels 3, 4 and 5 (30, 40 and 50 points) need a written proof. 150 points a day in total.</li>
+          <li>You have one answer per problem. Change it as often as you like (up to 60 saves) until the lock. What is saved at the lock is what counts.</li>
+          <li>Some problems have a hint. Showing it costs <strong>1/5 of the points you earn</strong> on that problem (rounded half up). If you earn 0, it costs nothing.</li>
+          <li>Results come out within about 12 hours of the lock. Answers, solutions and the daily leaderboard are open to everyone for 48 hours, then only to people who took part that day.</li>
+        </ul>
+      </section>
+      <section class="card">
+        <h2>Answers (levels 1 and 2)</h2>
+        <p>Type an exact value. All of these are the same answer: <code>3/4</code>, <code>0.75</code>, <code>\frac{3}{4}</code>, <code>\dfrac34</code>.</p>
+        <ul>
+          <li>Allowed: fractions, decimals, <code>\sqrt{2}</code>, <code>\sqrt[3]{5}</code>, <code>\pi</code>, <code>e</code>, powers <code>2^{10}</code>, <code>5!</code>, <code>\binom{5}{2}</code>, <code>\sin</code>, <code>\cos</code>, <code>\ln</code>, <code>\log_2</code>.</li>
+          <li>A decimal must be exactly right: <code>0.333</code> is <em>not</em> <code>1/3</code>, and <code>1.414</code> is not <code>\sqrt{2}</code>. Write the exact form.</li>
+          <li>No mixed numbers (<code>1 1/2</code>): write <code>3/2</code>. Commas only as thousands separators (<code>1,000</code>).</li>
+          <li>Below the box we show “We read this as …”, so you can check before you save.</li>
+        </ul>
+      </section>
+      <section class="card">
+        <h2>Proofs (levels 3 to 5)</h2>
+        <ul>
+          <li><strong>Proofs must be written in English for now.</strong> Other languages may come later.</li>
+          <li>Write maths between dollar signs: <code>$x^2+y^2=z^2$</code>. Use <code>$$ ... $$</code> for a displayed line. The preview under the box shows how it will look.</li>
+          <li>Proofs are graded by people, who see an anonymous code instead of your name. Any whole number of points from 0 to the maximum can be given.</li>
+          <li>Up to 20,000 characters.</li>
+        </ul>
+      </section>
+      <section class="card">
+        <h2>LaTeX cheat sheet</h2>
+        <table>
+          <thead><tr><th>Type</th><th>Shows</th></tr></thead>
+          <tbody class="tex">
+            <tr><td><code>$\frac{a}{b}$</code></td><td>$\frac{a}{b}$</td></tr>
+            <tr><td><code>$x^{n+1}$, $a_k$</code></td><td>$x^{n+1}$, $a_k$</td></tr>
+            <tr><td><code>$\sqrt{2}$, $\sqrt[3]{x}$</code></td><td>$\sqrt{2}$, $\sqrt[3]{x}$</td></tr>
+            <tr><td><code>$\le \ge \ne \equiv \pmod{7}$</code></td><td>$\le \ge \ne \equiv \pmod{7}$</td></tr>
+            <tr><td><code>$\sum_{k=1}^{n} k = \frac{n(n+1)}{2}$</code></td><td>$\sum_{k=1}^{n} k = \frac{n(n+1)}{2}$</td></tr>
+            <tr><td><code>$\alpha, \beta, \pi, \theta$</code></td><td>$\alpha, \beta, \pi, \theta$</td></tr>
+            <tr><td><code>$\mathbb{Z}, \mathbb{R}, \in, \subseteq$</code></td><td>$\mathbb{Z}, \mathbb{R}, \in, \subseteq$</td></tr>
+            <tr><td><code>$\implies, \iff, \forall, \exists$</code></td><td>$\implies, \iff, \forall, \exists$</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="card">
+        <h2>Fair play</h2>
+        <ul>
+          <li>One account per person. Don't share answers, post solutions before the lock, or use AI tools or other people to solve the problems for you.</li>
+          <li>Be kind. Display names must be appropriate and can't pretend to be staff.</li>
+          <li>Breaking the rules can mean losing points or a ban.</li>
+        </ul>
+      </section>
+      <section class="card">
+        <h2>Streaks and leaderboards</h2>
+        <p>Your streak grows each contest day you save a non-empty answer to at least one problem before the lock. Leaderboards (daily, overall and streaks) are for logged-in members. Ties share a rank (1, 2, 2, 4).</p>
+      </section>
+    </template>
+  </body>
+</html>

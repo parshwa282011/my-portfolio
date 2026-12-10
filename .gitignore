@@ -1,3 +1,6 @@
 .DS_Store
 .env
 node_modules/
+
+# POTD lives in its own git repo (apps/potd). Its built pages in mini-proj/potd are committed here.
+apps/potd/
