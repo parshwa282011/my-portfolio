@@ -462,6 +462,156 @@ math-field.result-mf {
   opacity: 1;
 }
 
+.add-bar {
+  display: flex;
+  gap: 8px;
+  margin: 10px 12px;
+}
+
+.add-bar .add-row {
+  margin: 0;
+  flex: 1 1 auto;
+}
+
+.add-bar .add-row + .add-row {
+  flex: 0 0 auto;
+}
+
+/* ------------------------------------------------------------ tables */
+.tbl-wrap {
+  overflow-x: auto;
+  max-height: 340px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--field);
+  scrollbar-width: thin;
+}
+
+.tbl {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.tbl th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-solid);
+  border-bottom: 1px solid var(--row-line);
+  padding: 0 4px;
+  font-weight: 400;
+}
+
+.tbl th + th,
+.tbl td + td {
+  border-left: 1px solid var(--line);
+}
+
+.tbl td {
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.tbl-th {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 84px;
+}
+
+math-field.mf.tbl-head {
+  min-height: 1.9rem;
+  font-size: 1.05rem;
+  flex: 1 1 auto;
+  min-width: 40px;
+}
+
+math-field.mf.tbl-head::part(virtual-keyboard-toggle) {
+  display: none;
+}
+
+.table-row .row-actions {
+  align-items: center;
+  font-size: 0.82rem;
+}
+
+.col-dot {
+  --c: #2563eb;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--c);
+  background: var(--c);
+  padding: 0;
+  cursor: pointer;
+}
+
+.col-dot.off {
+  background: transparent;
+}
+
+.col-del,
+.col-add {
+  flex: none;
+  border: none;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 0.95rem;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.col-del {
+  opacity: 0;
+}
+
+.tbl th:hover .col-del,
+.col-del:focus-visible {
+  opacity: 0.8;
+}
+
+.col-del:hover,
+.col-add:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tbl-pad {
+  width: 28px;
+  min-width: 28px;
+}
+
+.tbl input.cell {
+  width: 100%;
+  min-width: 84px;
+  box-sizing: border-box;
+  border: none;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 0.92rem;
+  padding: 6px 8px;
+  outline: none;
+}
+
+.tbl input.cell:focus {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.tbl input.cell.bad {
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+
+.auto-note {
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
 .add-row {
   margin: 10px 12px;
   padding: 10px;

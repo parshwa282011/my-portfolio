@@ -31,6 +31,12 @@ Row types in 2D: `y=f(x)`, `x=f(y)`, implicit `F(x,y)=G(x,y)`, inequalities, par
 
 Row types in 3D: surfaces `z=f(x,y)` (also `y=f(x,z)`, `x=f(y,z)`), implicit surfaces `F(x,y,z)=G(x,y,z)`, space curves `(x(t),y(t),z(t))`, parametric surfaces `(x(u,v),y(u,v),z(u,v))`, points, and vector fields `⟨P,Q,R⟩`. A bare `f(x,y)` is drawn as `z=f(x,y)`. Each mode keeps its own list of rows. A free `w` already acts as a slider, which gives a 4D slice for free.
 
+### Tables and regression
+
+**+ Table** adds a table. Column headers are names (`x_1`, `y_1`, …) and every column is plotted against the first one. Paste cells from a spreadsheet or CSV to fill it. In 3D and 4D, a table with three columns is drawn as points.
+
+`y_1 ~ m x_1 + b` fits `m` and `b` to the table by least squares, draws the line and shows R². The **Fit…** menu under a table writes this row for you. Symbols in the model that are neither table columns nor defined elsewhere are its parameters, and other rows can use the fitted values. Models that are linear in their parameters (lines, polynomials, logarithms) are solved directly; others (`a e^{b x_1}`, `a x_1^b`) use Levenberg–Marquardt. See `tables.js` and `regression.js` in `src/engine/`.
+
 ### Vector fields
 
 Write `⟨P,Q⟩` (or `⟨P,Q,R⟩` in 3D), or any tuple that mentions `x`, `y` or `z`. Arrows sit on a grid at multiples of the spacing ("every 0.25 / 0.5 / 1 / 2 / 5"), chosen per row or as the default in Settings. If the requested spacing would be unreadably dense for the current zoom, it is raised by a whole factor and the canvas says so. Length is either proportional to the field's size (normalised to the 90th percentile so one pole cannot flatten everything) or equal for all arrows; colour optionally encodes magnitude. 2D also has evenly spaced streamlines. The ∇·F and ∇×F buttons compute divergence and curl symbolically, and ∇f gives the gradient of a scalar row.
@@ -108,7 +114,7 @@ Without `N`, the iteration limit grows as you zoom in. Hovering shows the escape
 
 ## Planned
 
-Hidden-surface projection of whole hypersurfaces (they are shown as slices for now), regression and tables.
+Hidden-surface projection of whole hypersurfaces (they are shown as slices for now).
 
 ## Notes
 

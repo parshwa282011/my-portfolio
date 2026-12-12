@@ -9,12 +9,16 @@ import { divergence, curl, gradient } from "../engine/vector.js";
 import { vfOptions } from "../render2d/colormap.js";
 import { SYSTEMS, formatHyper } from "../engine/hyper.js";
 import { functionCatalog } from "../engine/functions.js";
+import { MAX_COLS, MAX_ROWS, cellValue } from "../engine/tables.js";
 import {
   defaultDoc,
   exampleRows,
   BOX_PRESETS,
   VF_STEPS,
   newRow,
+  newTable,
+  columnLabel,
+  COLORS,
   NUMBER_SYSTEMS,
   loadLocal,
   saveLocal,
@@ -47,6 +51,20 @@ const fmtNum = (v) => {
   return String(Number(v.toPrecision(10)));
 };
 
+// a number as LaTeX: 1.2e-7 -> 1.2\times10^{-7}
+const latexNum = (v) => {
+  const t = fmtNum(v);
+  const m = /^(-?[\d.]+)e([+-]?\d+)$/.exec(t);
+  return m ? `${m[1]}\\times10^{${Number(m[2])}}` : t.replace("∞", "\\infty").replace("−", "-");
+};
+
+// a parameter or column name as LaTeX: m_1 -> m_{1}
+const symLatex = (name) => {
+  const m = /^([A-Za-z])(?:_(\w+))?$/.exec(name);
+  if (m) return m[2] ? `${m[1]}_{${m[2]}}` : m[1];
+  return /^\\[A-Za-z]+$/.test(name) ? name : `\\operatorname{${name}}`;
+};
+
 const INSERTS = [
   ["d/dx", "\\frac{d}{dx}\\left(#?\\right)", "Derivative"],
   ["∂/∂x", "\\frac{\\partial}{\\partial x}\\left(#?\\right)", "Partial derivative"],
@@ -60,6 +78,7 @@ const INSERTS = [
   ["π", "\\pi", "Pi"],
   ["θ", "\\theta", "Theta"],
   ["(x,y)", "\\left(#?,#?\\right)", "Point"],
+  ["~", "\\sim ", "Regression: y_1 ~ m x_1 + b fits m and b to a table's columns by least squares"],
   ["∇", "\\nabla #?", "Gradient ∇f(x,y,z), divergence ∇·F, curl ∇×F, Laplacian ∇²f"],
   ["⟨ ⟩", (mode) => (mode === "4d" ? "\\left\\langle #?,#?,#?,#?\\right\\rangle" : mode === "3d" ? "\\left\\langle #?,#?,#?\\right\\rangle" : "\\left\\langle #?,#?\\right\\rangle"), "Vector field  ⟨P, Q⟩ — drawn as arrows"],
 ];
@@ -114,7 +133,10 @@ export function startApp(root) {
       <div class="insert-bar" role="toolbar" aria-label="Insert"></div>
       <div class="side-scroll">
         <div class="rows" role="list"></div>
-        <button class="add-row" data-act="add">+ Add expression</button>
+        <div class="add-bar">
+          <button class="add-row" data-act="add">+ Add expression</button>
+          <button class="add-row" data-act="add-table" title="A table of values: plot points and fit a regression">+ Table</button>
+        </div>
       </div>
       <details class="params" open hidden>
         <summary>Parameters</summary>
@@ -292,6 +314,7 @@ export function startApp(root) {
 
   // ------------------------------------------------------------------ rows
   function buildRow(row) {
+    if (row.type === "table") return buildTableRow(row);
     const swatch = el("button", { className: "swatch", title: "Show / hide", type: "button" });
     swatch.setAttribute("aria-label", "Toggle visibility");
     const color = el("input", { type: "color", className: "color-pick", title: "Change color" });
@@ -317,7 +340,7 @@ export function startApp(root) {
     rootEl.dataset.id = row.id;
     rootEl.setAttribute("role", "listitem");
 
-    const state = { root: rootEl, mf, msg, actions, result, auto, rangeBox, swatch, color, busy: false };
+    const state = { root: rootEl, mf, msg, actions, result, auto, rangeBox, swatch, color, busy: false, focus: () => mf.focus() };
     rowEls.set(row.id, state);
     paintSwatch(row, state);
 
@@ -355,27 +378,37 @@ export function startApp(root) {
           e.preventDefault();
           e.stopPropagation();
           addRow("", row.id);
+        } else if (e.key === "~") {
+          // MathLive would type an accent; here ~ starts a regression
+          e.preventDefault();
+          e.stopPropagation();
+          mf.insert("\\sim ", { focus: true, feedback: false });
         } else if (e.key === "Backspace" && mf.value === "" && doc.rows.length > 1) {
           e.preventDefault();
           e.stopPropagation();
           const i = doc.rows.findIndex((r) => r.id === row.id);
           removeRow(row.id);
           const prev = doc.rows[Math.max(0, i - 1)];
-          rowEls.get(prev.id)?.mf.focus();
+          rowEls.get(prev.id)?.focus();
         } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
           // leave the row only when the caret cannot move further
           const i = doc.rows.findIndex((r) => r.id === row.id);
           const target = doc.rows[i + (e.key === "ArrowUp" ? -1 : 1)];
           if (target && (mf.position === (e.key === "ArrowUp" ? 0 : mf.lastOffset))) {
             e.preventDefault();
-            rowEls.get(target.id)?.mf.focus();
+            rowEls.get(target.id)?.focus();
           }
         }
       },
       true
     );
 
-    // drag to reorder
+    wireDrag(rootEl, handle, row);
+    return state;
+  }
+
+  // drag a row by its handle to reorder
+  function wireDrag(rootEl, handle, row) {
     handle.addEventListener("pointerdown", () => {
       rootEl.draggable = true;
     });
@@ -405,7 +438,327 @@ export function startApp(root) {
       pushItems();
       saveSoon();
     });
+  }
+
+  // ------------------------------------------------------------------ tables
+  // Number of rows that hold anything (trailing blank rows are not counted).
+  const tableLength = (row) => {
+    let n = 0;
+    for (const c of row.cols) {
+      for (let i = c.values.length - 1; i >= n; i--) {
+        if (String(c.values[i]).trim()) {
+          n = i + 1;
+          break;
+        }
+      }
+    }
+    return n;
+  };
+
+  // every column name in use, in every mode
+  const allColumnNames = () =>
+    new Set([...doc.rows, ...Object.values(doc.stash || {}).flat()].filter((r) => r.type === "table").flatMap((r) => r.cols.map((c) => c.name)));
+
+  function nextColumnName(row) {
+    const used = allColumnNames();
+    const m = /_\{?(\d+)\}?$/.exec(row.cols[0]?.name || "");
+    const n = m ? m[1] : "1";
+    for (const base of ["y", "z", "u", "v", "w"]) if (!used.has(columnLabel(base, n))) return columnLabel(base, n);
+    let k = 1;
+    while (used.has(columnLabel("y", k))) k++;
+    return columnLabel("y", k);
+  }
+
+  const columnColor = (row, ci) => row.cols[ci].color || (ci <= 1 ? row.color : COLORS[(COLORS.indexOf(row.color) + ci - 1 + COLORS.length) % COLORS.length]);
+
+  function setCell(row, ci, ri, text) {
+    const col = row.cols[ci];
+    while (col.values.length <= ri) col.values.push("");
+    col.values[ri] = text;
+  }
+
+  function addColumn(row) {
+    if (row.cols.length >= MAX_COLS) return toast(`A table has at most ${MAX_COLS} columns`);
+    const ci = row.cols.length;
+    const col = { name: nextColumnName(row), values: [] };
+    col.color = COLORS[(COLORS.indexOf(row.color) + ci - 1 + COLORS.length) % COLORS.length];
+    row.cols.push(col);
+  }
+
+  function buildTableRow(row) {
+    const swatch = el("button", { className: "swatch", title: "Show / hide", type: "button" });
+    swatch.setAttribute("aria-label", "Toggle visibility");
+    const color = el("input", { type: "color", className: "color-pick", title: "Change color", value: row.color });
+    color.setAttribute("aria-label", "Table color");
+    const handle = el("span", { className: "handle", title: "Drag to reorder", textContent: "⋮⋮" });
+    const del = el("button", { className: "icon-btn del", title: "Delete table", type: "button", textContent: "×" });
+    del.setAttribute("aria-label", "Delete table");
+    const table = el("table", { className: "tbl" });
+    const msg = el("div", { className: "row-msg" });
+    const actions = el("div", { className: "row-actions always" });
+    const main = el("div", { className: "row-main" }, el("div", { className: "tbl-wrap" }, table), msg, actions);
+    const rootEl = el("div", { className: "row table-row" }, el("div", { className: "row-left" }, handle, swatch, color), main, del);
+    rootEl.dataset.id = row.id;
+    rootEl.setAttribute("role", "listitem");
+
+    const cellAt = (ci, ri) => table.querySelector(`input[data-c="${ci}"][data-r="${ri}"]`);
+    const state = {
+      root: rootEl,
+      msg,
+      actions,
+      swatch,
+      table,
+      focus: () => cellAt(0, 0)?.focus(),
+    };
+    rowEls.set(row.id, state);
+    paintSwatch(row, state);
+
+    swatch.addEventListener("click", () => {
+      row.visible = !row.visible;
+      paintSwatch(row, state);
+      pushItems();
+      saveSoon();
+    });
+    color.addEventListener("input", () => {
+      row.color = color.value;
+      paintSwatch(row, state);
+      paintTable();
+      pushItems();
+      saveSoon();
+    });
+    del.addEventListener("click", () => removeRow(row.id));
+
+    const changed = () => {
+      scheduleRefresh();
+      saveSoon();
+    };
+
+    function cell(ci, ri) {
+      const input = el("input", { className: "cell", value: row.cols[ci].values[ri] ?? "", inputMode: "decimal", spellcheck: false, autocomplete: "off" });
+      input.dataset.c = ci;
+      input.dataset.r = ri;
+      input.setAttribute("aria-label", `${row.cols[ci].name || "column"}, row ${ri + 1}`);
+      return el("td", {}, input);
+    }
+
+    function bodyRow(ri) {
+      return el("tr", {}, ...row.cols.map((_, ci) => cell(ci, ri)), el("td", { className: "tbl-pad" }));
+    }
+
+    // header: a name per column (a math field), a dot to show / hide the column, × to remove it
+    function header() {
+      const ths = row.cols.map((col, ci) => {
+        const mf = new MathfieldElement();
+        mf.className = "mf tbl-head";
+        applyMathTheme(mf);
+        mf.value = col.name;
+        mf.mathVirtualKeyboardPolicy = "manual";
+        mf.setAttribute("aria-label", `Column ${ci + 1} name`);
+        mf.addEventListener("input", () => {
+          col.name = mf.value;
+          changed();
+        });
+        mf.addEventListener(
+          "keydown",
+          (e) => {
+            if (e.key === "Enter" || e.key === "ArrowDown") {
+              e.preventDefault();
+              e.stopPropagation();
+              cellAt(ci, 0)?.focus();
+            }
+          },
+          true
+        );
+        const th = el("th", {});
+        const top = el("div", { className: "tbl-th" });
+        if (ci > 0) {
+          const dot = el("button", { type: "button", className: "col-dot", title: "Show / hide this column" });
+          dot.setAttribute("aria-label", `Show or hide ${col.name}`);
+          dot.style.setProperty("--c", columnColor(row, ci));
+          dot.classList.toggle("off", !!col.hidden);
+          dot.addEventListener("click", () => {
+            col.hidden = !col.hidden;
+            dot.classList.toggle("off", col.hidden);
+            changed();
+          });
+          top.append(dot);
+        }
+        top.append(mf);
+        if (row.cols.length > 2) {
+          const x = el("button", { type: "button", className: "col-del", title: "Remove this column", textContent: "×" });
+          x.setAttribute("aria-label", `Remove column ${col.name}`);
+          x.addEventListener("click", () => {
+            row.cols.splice(ci, 1);
+            paintTable();
+            changed();
+          });
+          top.append(x);
+        }
+        th.append(top);
+        return th;
+      });
+      const plus = el("button", { type: "button", className: "col-add", title: "Add a column", textContent: "+" });
+      plus.setAttribute("aria-label", "Add a column");
+      plus.addEventListener("click", () => {
+        addColumn(row);
+        paintTable();
+        changed();
+      });
+      return el("thead", {}, el("tr", {}, ...ths, el("th", { className: "tbl-pad" }, plus)));
+    }
+
+    function paintTable() {
+      const n = Math.min(MAX_ROWS, tableLength(row) + 1); // always one blank row to type into
+      const body = el("tbody", {});
+      for (let ri = 0; ri < n; ri++) body.append(bodyRow(ri));
+      table.replaceChildren(header(), body);
+      paintCells();
+    }
+    state.paint = paintTable;
+
+    function paintCells() {
+      const res = results.get(row.id);
+      const bad = new Set((res?.cells || []).map(([c, r]) => `${c}:${r}`));
+      for (const input of table.querySelectorAll("input.cell")) input.classList.toggle("bad", bad.has(`${input.dataset.c}:${input.dataset.r}`));
+    }
+    state.paintCells = paintCells;
+
+    const move = (ci, ri) => {
+      const body = table.tBodies[0];
+      while (ri >= body.rows.length && body.rows.length < MAX_ROWS) body.append(bodyRow(body.rows.length));
+      const target = cellAt(ci, ri);
+      if (target) {
+        target.focus();
+        target.select();
+      }
+    };
+
+    table.addEventListener("input", (e) => {
+      const input = e.target.closest("input.cell");
+      if (!input) return;
+      const ci = Number(input.dataset.c);
+      const ri = Number(input.dataset.r);
+      setCell(row, ci, ri, input.value);
+      const body = table.tBodies[0];
+      if (input.value.trim() && ri === body.rows.length - 1 && body.rows.length < MAX_ROWS) body.append(bodyRow(ri + 1));
+      changed();
+    });
+
+    table.addEventListener("keydown", (e) => {
+      const input = e.target.closest("input.cell");
+      if (!input) return;
+      const ci = Number(input.dataset.c);
+      const ri = Number(input.dataset.r);
+      if (e.key === "Enter" || (e.key === "ArrowDown" && !e.altKey)) {
+        e.preventDefault();
+        move(ci, ri + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (ri > 0) move(ci, ri - 1);
+        else table.querySelectorAll("math-field")[ci]?.focus();
+      } else if (e.key === "ArrowLeft" && input.selectionStart === 0 && input.selectionEnd === 0 && ci > 0) {
+        e.preventDefault();
+        move(ci - 1, ri);
+      } else if (e.key === "ArrowRight" && input.selectionStart === input.value.length && ci < row.cols.length - 1) {
+        e.preventDefault();
+        move(ci + 1, ri);
+      }
+    });
+
+    // pasting several values (from a spreadsheet, CSV, ...) fills the table from that cell
+    table.addEventListener("paste", (e) => {
+      const input = e.target.closest("input.cell");
+      if (!input) return;
+      const text = e.clipboardData?.getData("text") ?? "";
+      if (!/[\t\n,;]/.test(text.trim())) return;
+      e.preventDefault();
+      const ci0 = Number(input.dataset.c);
+      const ri0 = Number(input.dataset.r);
+      let lines = text
+        .split(/\r?\n/)
+        .filter((l) => l.trim())
+        .map((l) => (/[\t;,]/.test(l) ? l.split(l.includes("\t") ? "\t" : l.includes(";") ? ";" : ",") : l.trim().split(/\s+/)).map((t) => t.trim())); // blank cells keep their place
+      if (lines.length && !lines[0].some((t) => t && !cellValue(t).bad)) lines = lines.slice(1); // a header line
+      lines = lines.slice(0, MAX_ROWS - ri0);
+      lines.forEach((cells, r) => {
+        cells.forEach((t, c) => {
+          const ci = ci0 + c;
+          if (ci >= MAX_COLS) return;
+          while (row.cols.length <= ci) addColumn(row);
+          setCell(row, ci, ri0 + r, t);
+        });
+      });
+      paintTable();
+      changed();
+      toast(`Pasted ${lines.length} row${lines.length === 1 ? "" : "s"}`);
+    });
+
+    // actions: join the points, fit a model
+    const lines = el("input", { type: "checkbox", checked: !!row.lines });
+    lines.addEventListener("change", () => {
+      row.lines = lines.checked;
+      pushItems();
+      saveSoon();
+    });
+    const fitSel = el("select", { className: "mini-select" });
+    fitSel.setAttribute("aria-label", "Add a regression");
+    for (const [v, text] of [["", "Fit…"], ["linear", "Linear  y = mx + b"], ["quadratic", "Quadratic  y = ax² + bx + c"], ["exponential", "Exponential  y = ae^{bx}"], ["log", "Logarithmic  y = a + b ln x"], ["power", "Power  y = ax^b"]]) {
+      fitSel.append(el("option", { value: v, textContent: text }));
+    }
+    fitSel.addEventListener("change", () => {
+      const kind = fitSel.value;
+      fitSel.value = "";
+      if (kind) addRegression(row, kind);
+    });
+    actions.append(el("label", { className: "check inline" }, lines, document.createTextNode(" connect points")), fitSel);
+
+    paintTable();
+    wireDrag(rootEl, handle, row);
     return state;
+  }
+
+  // Add `y ~ model(x)` under a table, with parameter names that are still free.
+  function addRegression(row, kind) {
+    if (row.cols.length < 2) return;
+    const [xn, yn] = [row.cols[0].name, row.cols[1].name];
+    const taken = new Set();
+    for (const r of results.values()) for (const p of r.reg?.params || []) taken.add(p.name);
+    for (const r of doc.rows) {
+      const m = /^\s*([A-Za-z](?:_\{?\w+\}?)?)\s*=/.exec(r.latex || "");
+      if (m) taken.add(m[1].replace(/[{}]/g, ""));
+    }
+    for (const c of allColumnNames()) taken.add(c.replace(/[{}]/g, ""));
+    let suffix = "";
+    const names = { linear: ["m", "b"], quadratic: ["a", "b", "c"], exponential: ["a", "b"], log: ["a", "b"], power: ["a", "b"] }[kind];
+    for (let k = 1; names.some((n) => taken.has(n + suffix.replace(/[{}]/g, ""))); k++) suffix = `_{${k}}`;
+    const [a, b, c] = names.map((n) => n + suffix);
+    const model = {
+      linear: `${a}${xn}+${b}`,
+      quadratic: `${a}${xn}^2+${b}${xn}+${c}`,
+      exponential: `${a}e^{${b}${xn}}`,
+      log: `${a}+${b}\\ln\\left(${xn}\\right)`,
+      power: `${a}${xn}^{${b}}`,
+    }[kind];
+    addRow(`${yn}\\sim ${model}`, row.id);
+  }
+
+  function updateTableUI(row) {
+    const st = rowEls.get(row.id);
+    const res = results.get(row.id);
+    if (!st || !res) return;
+    st.paintCells();
+    st.msg.className = "row-msg";
+    st.root.classList.toggle("has-error", res.status === "error");
+    if (res.status === "error") {
+      st.msg.classList.add("error");
+      st.msg.textContent = res.error;
+    } else if (res.cells?.length) {
+      st.msg.classList.add("error");
+      st.msg.textContent = "Cells must be numbers (fractions like 3/4 are fine)";
+    } else if (res.hint) {
+      st.msg.classList.add("note");
+      st.msg.textContent = res.hint;
+    } else st.msg.textContent = "";
   }
 
   function paintSwatch(row, state) {
@@ -433,7 +786,18 @@ export function startApp(root) {
     renderRows();
     scheduleRefresh();
     saveSoon();
-    requestAnimationFrame(() => rowEls.get(row.id)?.mf.focus());
+    requestAnimationFrame(() => rowEls.get(row.id)?.focus());
+    return row;
+  }
+
+  function addTable(afterId = null, values) {
+    const row = newTable(doc, values);
+    const i = afterId ? doc.rows.findIndex((r) => r.id === afterId) + 1 : doc.rows.length;
+    doc.rows.splice(i, 0, row);
+    renderRows();
+    scheduleRefresh();
+    saveSoon();
+    requestAnimationFrame(() => rowEls.get(row.id)?.focus());
     return row;
   }
 
@@ -496,6 +860,7 @@ export function startApp(root) {
   }
 
   function updateRowUI(row) {
+    if (row.type === "table") return updateTableUI(row);
     const st = rowEls.get(row.id);
     const res = results.get(row.id);
     if (!st || !res) return;
@@ -716,6 +1081,12 @@ export function startApp(root) {
     st.auto.replaceChildren();
     st.auto.hidden = true;
     if (res.exact !== undefined) addAutoLine(st, "=", toLatex(res.exact));
+    if (res.reg) {
+      const { params, r2, n } = res.reg;
+      if (params.length) addAutoLine(st, "", params.map((p) => `${symLatex(p.name)}=${latexNum(p.value)}`).join(",\\quad "));
+      if (Number.isFinite(r2)) addAutoLine(st, "", `R^2=${latexNum(Number(r2.toPrecision(6)))}`);
+      st.auto.append(el("div", { className: "auto-note", textContent: `least squares over ${n} point${n === 1 ? "" : "s"}${res.reg.linear ? "" : " (iterative fit)"}` }));
+    }
     for (const o of opsResults.get(row.id) || []) {
       if (o.error) {
         st.auto.hidden = false;
@@ -1037,6 +1408,9 @@ export function startApp(root) {
     switch (btn.dataset.act) {
       case "add":
         addRow();
+        break;
+      case "add-table":
+        addTable();
         break;
       case "settings":
         syncSettingsUI();

@@ -11,6 +11,30 @@ export function newRow(doc, latex = "") {
   return { id: uid(), latex, color: COLORS[used % COLORS.length], visible: true };
 }
 
+// x_1 ... x_9, then x_{10} (in LaTeX, x_10 is x₁ followed by 0)
+export const columnLabel = (base, n) => (String(n).length > 1 ? `${base}_{${n}}` : `${base}_${n}`);
+
+// A table row: the first column is plotted against every other one. Cells are kept as typed.
+// `n` picks the column names x_n, y_n (the lowest n no other table uses).
+export function newTable(doc, latexRows = []) {
+  const all = [...(doc?.rows || []), ...Object.values(doc?.stash || {}).flat()];
+  const used = new Set(all.filter((r) => r.type === "table").flatMap((r) => r.cols.map((c) => c.name)));
+  let n = 1;
+  while (used.has(columnLabel("x", n)) || used.has(columnLabel("y", n))) n++;
+  const row = newRow(doc);
+  const values = latexRows.length ? latexRows : [["", ""]];
+  return {
+    ...row,
+    latex: "",
+    type: "table",
+    lines: false,
+    cols: [
+      { name: columnLabel("x", n), values: values.map((r) => String(r[0] ?? "")) },
+      { name: columnLabel("y", n), values: values.map((r) => String(r[1] ?? "")) },
+    ],
+  };
+}
+
 export const NUMBER_SYSTEMS = ["real", "complex", "tri", "quat", "oct"];
 
 export const DEFAULT_SETTINGS = {
@@ -117,6 +141,22 @@ function cleanRows(list, seen) {
     if (isNum(r.level) && r.level > 0 && r.level < 1e6) row.level = r.level;
     if (r.asGraph === true) row.asGraph = true;
     if (r.vf && typeof r.vf === "object") row.vf = cleanVF(r.vf);
+    if (r.type === "table") {
+      row.latex = "";
+      row.type = "table";
+      row.lines = r.lines === true;
+      const cols = (Array.isArray(r.cols) ? r.cols : []).slice(0, 12).filter((c) => c && typeof c === "object");
+      row.cols = cols.map((c) => {
+        const col = {
+          name: typeof c.name === "string" ? c.name.slice(0, 64) : "",
+          values: (Array.isArray(c.values) ? c.values : []).slice(0, 1000).map((v) => (typeof v === "string" || isNum(v) ? String(v).slice(0, 64) : "")),
+        };
+        if (typeof c.color === "string" && /^#[0-9a-f]{6}$/i.test(c.color)) col.color = c.color;
+        if (c.hidden === true) col.hidden = true;
+        return col;
+      });
+      if (!row.cols.length) row.cols = [{ name: "x_1", values: [""] }, { name: "y_1", values: [""] }];
+    }
     rows.push(row);
   }
   return rows;

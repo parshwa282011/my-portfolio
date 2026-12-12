@@ -14,6 +14,7 @@ import { buildFractal, fractalHead } from "./fractal.js";
 import { algebra, phaseColor, formatHyper } from "./hyper.js";
 import { expandDerivs, expandNabla, hasNabla } from "./vector.js";
 import { simplify } from "./simplify.js";
+import { readTables, regression } from "./tables.js";
 
 export const RESERVED = new Set(["x", "y", "r", "theta", "t"]);
 const RESERVED_3D = new Set(["x", "y", "z", "t", "u", "v"]);
@@ -71,6 +72,7 @@ export function analyze(rows, { angle = "rad", P = {}, mode = "2d", numbers = "r
 
   // ---- pass 1: parse + collect definitions ----
   const parsed = rows.map((row) => {
+    if (row.type === "table") return { row, table: true };
     const p = parseLatex(row.latex, { ordered });
     const out = { row, ...p };
     if (p.ast) {
@@ -99,6 +101,17 @@ export function analyze(rows, { angle = "rad", P = {}, mode = "2d", numbers = "r
 
   const fail = (id, message) => results.set(id, { id, status: "error", error: message, kind: "error" });
 
+  // ---- tables, then regressions (their fitted parameters are constants for every other row)
+  const tables = readTables(rows, { reserved, funcs, vars, mode });
+  for (const item of parsed) {
+    if (item.table || !isArr(item.ast) || item.ast[0] !== "Tilde" || item.error) continue;
+    try {
+      item.reg = regression(item.ast, item.row, ctx, tables.columns, { coords: [...reserved], P, mode });
+    } catch (e) {
+      item.error = e.message || "Could not fit this regression";
+    }
+  }
+
   let deps = new Set(); // slider names the row being classified depends on
   const build = (ast, args) => {
     const inl = inline(ast, ctx);
@@ -113,6 +126,9 @@ export function analyze(rows, { angle = "rad", P = {}, mode = "2d", numbers = "r
         return H.isReal(v) ? v[0] : NaN;
       };
     } else ({ fn, used } = compileAst(inl, args, P));
+    for (const n of used) {
+      if (tables.columns.has(n)) throw new Error(`${n} is a table column: fit it with a regression, like y_1 ~ m x_1 + b`);
+    }
     for (const n of used) {
       if (!args.includes(n)) {
         params.add(n);
@@ -151,12 +167,20 @@ export function analyze(rows, { angle = "rad", P = {}, mode = "2d", numbers = "r
   for (const item of parsed) {
     const { row } = item;
     const id = row.id;
+    if (item.table) {
+      results.set(id, tables.results.get(id));
+      continue;
+    }
     if (item.empty) {
       results.set(id, { id, status: "empty", kind: "empty" });
       continue;
     }
     if (item.error) {
       fail(id, item.error);
+      continue;
+    }
+    if (item.reg) {
+      results.set(id, item.reg);
       continue;
     }
     deps = new Set();

@@ -209,7 +209,7 @@ export class GraphCanvas {
       else if (cache.pts) {
         for (const p of cache.pts) {
           const d = Math.hypot(px - p.px, py - p.py);
-          if (!hit || d < hit.dist) hit = { x: p.px, y: p.py, dist: d, wx: p.x, wy: p.y, label: p.label };
+          if (!hit || d < hit.dist) hit = { x: p.px, y: p.py, dist: d, wx: p.x, wy: p.y, label: p.label, color: p.color };
         }
       }
       if (hit && hit.dist <= maxDist && (!best || hit.dist < best.hit.dist)) best = { item, hit };
@@ -239,7 +239,7 @@ export class GraphCanvas {
     const next = best
       ? {
           id: best.item.row.id,
-          color: best.item.row.color,
+          color: best.hit.color || best.item.row.color,
           px: best.hit.x,
           py: best.hit.y,
           x: best.hit.wx ?? this.view.wx(best.hit.x),
@@ -405,6 +405,35 @@ export class GraphCanvas {
             ctx.arc(p.px, p.py, 5, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
+          }
+          item.cache = { pts };
+          break;
+        }
+        case "table": {
+          // every column against the first; optionally joined in row order
+          const pts = [];
+          for (const s of result.series) {
+            if (s.hidden || !s.x.length) continue;
+            const color = s.color || row.color;
+            const xy = s.x.map((x, i) => ({ x, y: s.y[i], px: v.sx(x), py: v.sy(s.y[i]), color, label: s.name }));
+            if (row.lines && xy.length > 1) {
+              ctx.strokeStyle = color;
+              ctx.beginPath();
+              ctx.moveTo(xy[0].px, xy[0].py);
+              for (const p of xy) ctx.lineTo(p.px, p.py);
+              ctx.stroke();
+            }
+            ctx.fillStyle = color;
+            ctx.strokeStyle = colors.bg;
+            ctx.lineWidth = 2;
+            for (const p of xy) {
+              ctx.beginPath();
+              ctx.arc(p.px, p.py, 5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+            ctx.lineWidth = this.selectedId === row.id ? 3.4 : 2.4;
+            pts.push(...xy);
           }
           item.cache = { pts };
           break;
