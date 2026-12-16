@@ -46,5 +46,64 @@
     "status": "Live",
     "description": "Eight C libraries (data formats, dev tools, backend, security, utilities, networking, game dev and concurrency) with bindings for Python, Rust, C# and Java. See each one and the version published for every language.",
     "path": "mini-proj/libraries/"
+  },
+  {
+    "title": "Vault Runner",
+    "category": "mini",
+    "kind": "Web Game",
+    "status": "Live",
+    "description": "A maze heist game that runs in the browser. Grab every gem, reach the exit and dodge the guards. Written in Rust on top of my own C libraries, compiled to WebAssembly, with a top 10 leaderboard.",
+    "link": "https://vault.parshwa.blog",
+    "details": {
+      "intro": [
+        "Vault Runner is a small arcade game: each level is a new maze with gems to collect and an exit that only opens once you have them all. Guards patrol the halls and chase you when you get close, and every level adds more gems, more guards and faster guards.",
+        "The game is written in Rust and compiled to WebAssembly, so it runs right in the page. The leaderboard is a small Rust server that checks every score before it keeps it."
+      ],
+      "howTo": [
+        "Move with the arrow keys or WASD. On a phone or tablet, use the on-screen buttons.",
+        "Collect every gem to unlock the exit, then reach it to clear the level.",
+        "Guards light up with a \"!\" when they spot you. Getting caught ends the run.",
+        "Gems are worth 10 points. Clearing a level gives a bonus, plus extra for finishing fast.",
+        "Put your name on the top 10 when the run ends."
+      ],
+      "libraries": [
+        {
+          "name": "Playgrid",
+          "use": "maze grid, A* path finding for guards, seeded random numbers"
+        },
+        {
+          "name": "Hostwell",
+          "use": "game events, timers, route cache, logging, server config"
+        },
+        {
+          "name": "Dataforge",
+          "use": "JSON for game state and the leaderboard"
+        },
+        {
+          "name": "Packetra",
+          "use": "the server's TCP and HTTP handling, rate limits"
+        },
+        {
+          "name": "Lockspan",
+          "use": "signed run tokens and a signed leaderboard file"
+        },
+        {
+          "name": "Metrikly",
+          "use": "IDs, timestamps and name checks on the server"
+        },
+        {
+          "name": "Synqra",
+          "use": "locks and counters shared by the server's threads"
+        },
+        {
+          "name": "Devfoundry",
+          "use": "the server's command line options"
+        }
+      ],
+      "source": "https://github.com/parshwa282011/vault-runner",
+      "snippet": "// Guards chase you with Playgrid's A* path finder,\n// and remember each step in a Hostwell cache.\nfn step_towards(&mut self, from: Spot, to: Spot) -> Spot {\n    let key = format!(\"{}:{},{}>{},{}\", self.level, from.0, from.1, to.0, to.1);\n    if let Some(step) = self.cached_step(&key) {\n        return step;\n    }\n    let mut length = 0usize;\n    let status = unsafe {\n        pg::pg_path_find(self.grid, point(from), point(to), ptr::null(),\n                         self.path.as_mut_ptr(), self.path.len(), &mut length)\n    };\n    let step = if status == pg::PG_OK && length > 1 {\n        (self.path[1].x, self.path[1].y)\n    } else {\n        from\n    };\n    self.remember_step(&key, step);\n    step\n}",
+      "snippetCaption": "From client/src/main.rs (shortened)",
+      "playLabel": "Play Vault Runner"
+    }
   }
 ]
