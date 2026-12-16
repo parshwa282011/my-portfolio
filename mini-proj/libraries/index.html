@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Libraries • Parshwa</title>
+    <meta name="description" content="Parshwa's C libraries and the version published for each language." />
+    <link rel="stylesheet" href="../../assets/css/styles.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      // same saved theme as the rest of the site
+      try {
+        var t = localStorage.getItem("siteTheme");
+        if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+    <style>
+      .libs { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+      .back { color: var(--text-2); text-decoration: none; font-size: 0.9rem; }
+      .back:hover { color: var(--accent-1); }
+      .libs h1 { margin: 16px 0 6px; }
+      .intro { color: var(--text-2); margin: 0 0 24px; }
+      .lib { padding: 18px 0; border-top: 1px solid var(--card-border); }
+      .lib h2 { margin: 0 0 4px; font-size: 1.25rem; }
+      .lib p { margin: 0 0 8px; color: var(--text-2); }
+      .lib ul { margin: 0; padding-left: 22px; line-height: 1.8; }
+      .lib a { color: var(--accent-1); font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <main class="libs">
+      <a class="back" href="../../projects.html">← Projects</a>
+      <h1>Libraries</h1>
+      <p class="intro">My C libraries and the version published for each language. Click a language to open its package.</p>
+      <section class="lib">
+        <h2>Dataforge:</h2>
+        <p>File handling, data formats and serialization for C.</p>
+        <ul>
+          <li><a href="https://pypi.org/project/parshwa-dataforge/" target="_blank" rel="noopener noreferrer">Python</a>: 0.2.0</li>
+          <li><a href="https://crates.io/crates/parshwa-dataforge" target="_blank" rel="noopener noreferrer">Rust</a>: 0.2.0</li>
+          <li><a href="https://www.nuget.org/packages/Parshwa.Dataforge" target="_blank" rel="noopener noreferrer">C#</a>: 0.2.0</li>
+          <li><a href="https://central.sonatype.com/artifact/blog.parshwa/dataforge-java" target="_blank" rel="noopener noreferrer">Java</a>: 0.2.0</li>
+        </ul>
+      </section>
+      <section class="lib">
+        <h2>Devfoundry:</h2>
+        <p>Developer tools for C: command-line parsing, diagnostics, timers and benchmarks.</p>
+        <ul>
+          <li><a href="https://pypi.org/project/devfoundry/" target="_blank" rel="noopener noreferrer">Python</a>: 0.2.0</li>
+          <li><a href="https://crates.io/crates/devfoundry" target="_blank" rel="noopener noreferrer">Rust</a>: 0.2.0</li>
+          <li><a href="https://www.nuget.org/packages/Devfoundry" target="_blank" rel="noopener noreferrer">C#</a>: 0.2.0</li>
+          <li><a href="https://central.sonatype.com/artifact/blog.parshwa/devfoundry-java" target="_blank" rel="noopener noreferrer">Java</a>: 0.2.0</li>
+        </ul>
+      </section>
+      <section class="lib">
+        <h2>Hostwell:</h2>
+        <p>Backend, server and application infrastructure for C: structured logging, configuration, events, task scheduling and caching.</p>
+        <ul>
+          <li><a href="https://pypi.org/project/hostwell/" target="_blank" rel="noopener noreferrer">Python</a>: 0.2.0</li>
+          <li><a href="https://crates.io/crates/hostwell" target="_blank" rel="noopener noreferrer">Rust</a>: 0.2.0</li>
+          <li><a href="https://www.nuget.org/packages/Hostwell" target="_blank" rel="noopener noreferrer">C#</a>: 0.2.0</li>
+          <li><a href="https://central.sonatype.com/artifact/blog.parshwa/hostwell-java" target="_blank" rel="noopener noreferrer">Java</a>: 0.2.0</li>
+        </ul>
+      </section>
+      <section class="lib">
+        <h2>Lockspan:</h2>
+        <p>Security and cryptography for C: hashes, MACs, key derivation and secure random.</p>
+        <ul>
+          <li><a href="https://pypi.org/project/lockspan/" target="_blank" rel="noopener noreferrer">Python</a>: 0.2.0</li>
+          <li><a href="https://crates.io/crates/lockspan" target="_blank" rel="noopener noreferrer">Rust</a>: 0.2.0</li>
+          <li><a href="https://www.nuget.org/packages/Lockspan" target="_blank" rel="noopener noreferrer">C#</a>: 0.2.0</li>
+          <li><a href="https://central.sonatype.com/artifact/blog.parshwa/lockspan-java" target="_blank" rel="noopener noreferrer">Java</a>: 0.2.0</li>
+        </ul>
+      </section>
+      <section class="lib">
+        <h2>Metrikly:</h2>
+        <p>General-purpose C utilities: strings, collections, validation, conversion, math, time and identifiers.</p>
+        <ul>
+          <li><a href="https://pypi.org/project/metrikly/" target="_blank" rel="noopener noreferrer">Python</a>: 0.2.0</li>
+          <li><a href="https://crates.io/crates/metrikly" target="_blank" rel="noopener noreferrer">Rust</a>: 0.2.0</li>
+          <li><a href="https://www.nuget.org/packages/Metrikly" target="_blank" rel="noopener noreferrer">C#</a>: 0.2.0</li>
+          <li><a href="https://central.sonatype.com/artifact/blog.parshwa/metrikly-java" target="_blank" rel="noopener noreferrer">Java</a>: 0.2.0</li>
+        </ul>
+      </section>
+      <section class="lib">
+        <h2>Packetra:</h2>
+        <p>Networking for C: URLs, DNS, TCP/UDP, HTTP, WebSockets and TLS.</p>
+        <ul>
+          <li><a href="https://pypi.org/project/packetra/" target="_blank" rel="noopener noreferrer">Python</a>: 0.2.0</li>
+          <li><a href="https://crates.io/crates/packetra" target="_blank" rel="noopener noreferrer">Rust</a>: 0.2.0</li>
+          <li><a href="https://www.nuget.org/packages/Packetra" target="_blank" rel="noopener noreferrer">C#</a>: 0.2.0</li>
+          <li><a href="https://central.sonatype.com/artifact/blog.parshwa/packetra-java" target="_blank" rel="noopener noreferrer">Java</a>: 0.2.0</li>
+        </ul>
+      </section>
+      <section class="lib">
+        <h2>Playgrid:</h2>
+        <p>Game development utilities for C: vector math, random numbers, grids, pathfinding, collision and game loops.</p>
+        <ul>
+          <li><a href="https://pypi.org/project/playgrid/" target="_blank" rel="noopener noreferrer">Python</a>: 0.2.0</li>
+          <li><a href="https://crates.io/crates/playgrid" target="_blank" rel="noopener noreferrer">Rust</a>: 0.2.0</li>
+          <li><a href="https://www.nuget.org/packages/Playgrid" target="_blank" rel="noopener noreferrer">C#</a>: 0.2.0</li>
+          <li><a href="https://central.sonatype.com/artifact/blog.parshwa/playgrid-java" target="_blank" rel="noopener noreferrer">Java</a>: 0.2.0</li>
+        </ul>
+      </section>
+      <section class="lib">
+        <h2>Synqra:</h2>
+        <p>Concurrency for C: threads, locks, condition variables and a thread pool.</p>
+        <ul>
+          <li><a href="https://pypi.org/project/synqra/" target="_blank" rel="noopener noreferrer">Python</a>: 0.2.0</li>
+          <li><a href="https://crates.io/crates/synqra" target="_blank" rel="noopener noreferrer">Rust</a>: 0.2.0</li>
+          <li><a href="https://www.nuget.org/packages/Parshwa.Synqra" target="_blank" rel="noopener noreferrer">C#</a>: 0.2.0</li>
+          <li><a href="https://central.sonatype.com/artifact/blog.parshwa/synqra-java" target="_blank" rel="noopener noreferrer">Java</a>: 0.2.0</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>

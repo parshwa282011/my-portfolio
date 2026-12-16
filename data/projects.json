@@ -38,5 +38,13 @@
     "status": "In Development",
     "description": "A 3D voxel world built from real materials. Every block has its real formula, density, hardness and melting point, and the terrain is laid out by real geology: sedimentary layers over a granite basement, copper and tin veins, coal seams and banded iron. Every block splits into 16³ carvable bits. Tools are whatever you carve. Heat, fire, air and 30 real reactions are simulated: limestone burns to quicklime, ore smelts next to burning charcoal, and a fire in a sealed room fills it with carbon monoxide.",
     "path": "mini-proj/voxelab/"
+  },
+  {
+    "title": "Libraries",
+    "category": "mini",
+    "kind": "Code Libraries",
+    "status": "Live",
+    "description": "Eight C libraries (data formats, dev tools, backend, security, utilities, networking, game dev and concurrency) with bindings for Python, Rust, C# and Java. See each one and the version published for every language.",
+    "path": "mini-proj/libraries/"
   }
 ]
